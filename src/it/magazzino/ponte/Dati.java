@@ -1,0 +1,153 @@
+package it.magazzino.ponte;
+
+import android.content.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import org.json.*;
+
+/** Impostazioni, coda delle stampe da consegnare e ultime stampe. Tutto resta nell'area privata dell'app. */
+final class Dati {
+    private static Dati uno;
+    static synchronized Dati di(Context c) { if (uno == null) uno = new Dati(c.getApplicationContext()); return uno; }
+
+    volatile JSONObject conf;
+    final File coda, temp;
+    private final File memoria, collegamento;
+    /** Ultimo stato ricevuto dalla A1, per il cruscotto. */
+    volatile JSONObject vivo = new JSONObject();
+    volatile String esitoAbbina = "";
+    private final SharedPreferences p;
+    volatile String statoA1 = "In attesa della rete", statoMac = "Non ancora contattato";
+    volatile boolean okA1, okMac;
+
+    private Dati(Context c) {
+        p = c.getSharedPreferences("dati", Context.MODE_PRIVATE);
+        coda = new File(c.getFilesDir(), "coda"); coda.mkdirs();
+        temp = new File(c.getCacheDir(), "slice.3mf"); memoria = new File(c.getFilesDir(), "memoria.json");
+        collegamento = new File(c.getFilesDir(), "collegamento.json"); JSONObject x = null;
+        try { x = leggi(collegamento); } catch (IOException | JSONException e) {
+            // Versione personale con i dati gia' dentro (compila.sh con config.json): quella pubblica non ne ha e chiede l'abbinamento.
+            try (InputStream i = c.getAssets().open("config.json")) {
+                ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[4096]; int n; while ((n = i.read(b)) > 0) o.write(b, 0, n);
+                x = new JSONObject(o.toString("UTF-8")); scrivi(collegamento, x);
+            } catch (IOException | JSONException ignored) { }
+        }
+        conf = x;
+        if (!p.contains("telefono")) p.edit().putString("telefono", UUID.randomUUID().toString()).commit();
+    }
+
+    boolean abbinata() { return conf != null; }
+    void abbina(JSONObject c) throws IOException { scrivi(collegamento, c); conf = c; p.edit().remove("ipA1").remove("ipMac").commit(); }
+    String telefono() { return p.getString("telefono", ""); }
+    String a1(String k) { JSONObject c = conf; return c == null ? "" : c.optJSONObject("stampante").optString(k); }
+    String mac(String k) { JSONObject c = conf; return c == null ? "" : c.optJSONObject("mac").optString(k); }
+    int porta() { JSONObject c = conf; return c == null ? 3480 : c.optJSONObject("mac").optInt("porta", 3480); }
+    boolean schermoAcceso() { return p.getBoolean("schermo", false); }
+    void schermoAcceso(boolean v) { p.edit().putBoolean("schermo", v).commit(); }
+    String ipA1() { return p.getString("ipA1", a1("ip")); }
+    String ipMac() { return p.getString("ipMac", mac("ip")); }
+    String codice() { return p.getString("codice", ""); }
+    /** Bobine del magazzino con l'ora dell'ultima lettura: restano visibili anche a Mac spento. */
+    void magazzino(JSONArray b) { if (b != null) p.edit().putString("magazzino", b.toString()).putLong("magazzinoOra", System.currentTimeMillis()).commit(); }
+    JSONArray magazzino() { try { return new JSONArray(p.getString("magazzino", "[]")); } catch (JSONException e) { return new JSONArray(); } }
+    long magazzinoOra() { return p.getLong("magazzinoOra", 0); }
+
+    Monitor monitor() { return Monitor.valuta(vivo, okA1, memoria(), ultime()); }
+
+    void salva(String ipA1, String ipMac, String codice) {
+        SharedPreferences.Editor e = p.edit().putString("ipA1", ipA1).putString("ipMac", ipMac);
+        if (!codice.isEmpty()) e.putString("codice", codice);
+        e.commit();
+    }
+
+    void trovato(boolean stampante, String ip) { p.edit().putString(stampante ? "ipA1" : "ipMac", ip).commit(); }
+
+    static JSONObject leggi(File f) throws IOException, JSONException { return new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)); }
+    static void scrivi(File f, JSONObject o) throws IOException {
+        File t = new File(f.getPath() + ".tmp");
+        try (FileOutputStream s = new FileOutputStream(t)) { s.write(o.toString().getBytes(StandardCharsets.UTF_8)); s.getFD().sync(); }
+        Files.move(t.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    JSONObject memoria() { try { return leggi(memoria); } catch (IOException | JSONException e) { return new JSONObject(); } }
+    void memoria(JSONObject o) throws IOException { scrivi(memoria, o); }
+
+    void accoda(JSONObject e) throws IOException { scrivi(new File(coda, e.optString("id") + ".json"), e); }
+    List<File> inCoda() {
+        File[] f = coda.listFiles((d, n) -> n.endsWith(".json"));
+        List<File> l = f == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(f)); l.sort(Comparator.comparingLong(File::lastModified)); return l;
+    }
+
+    /** Stampe ancora da consegnare di cui mancano grammi o tratti. */
+    List<JSONObject> daCompletare() {
+        List<JSONObject> l = new ArrayList<>();
+        for (File f : inCoda()) try { JSONObject e = leggi(f); if (!Monitor.alSicuro(e) && e.optInt("letture") < Monitor.PROVE) l.add(e); } catch (IOException | JSONException ignored) { }
+        return l;
+    }
+
+    /** Nomi dei filamenti ricevuti dal Mac, conservati per quando e' spento. */
+    void filamenti(JSONArray f) { if (f != null && f.length() > 0) p.edit().putString("filamenti", f.toString()).commit(); }
+    String nome(JSONObject f) {
+        try {
+            JSONArray a = new JSONArray(p.getString("filamenti", "[]"));
+            for (int i = 0; i < a.length(); i++) { JSONObject x = a.getJSONObject(i); if (x.optString("idx").equals(f.optString("idx")) && x.optString("colore").equalsIgnoreCase(f.optString("colore"))) return x.optString("nome"); }
+        } catch (JSONException ignored) { }
+        return f.optString("tipo") + " " + f.optString("colore");
+    }
+    long tentata(int versione) { return p.getLong("agg" + versione, 0); }
+    void tentata(int versione, long quando) { p.edit().putLong("agg" + versione, quando).commit(); }
+
+    /** Stampe con pausa di cui il Mac chiede le bobine: {domande: [...], bobine: [...]}. */
+    synchronized JSONObject domande() { try { return new JSONObject(p.getString("domande", "{}")); } catch (JSONException e) { return new JSONObject(); } }
+    /** Domande avvisate e poi chiuse da un'altra parte (per esempio da un altro telefono): le notifiche vanno tolte. */
+    synchronized Set<String> chiuse(JSONObject s) throws JSONException {
+        Set<String> v = new HashSet<>(p.getStringSet("avvisate", new HashSet<>())); JSONArray q = s.optJSONArray("domande"); for (int i = 0; q != null && i < q.length(); i++) v.remove(q.getJSONObject(i).getString("id")); return v;
+    }
+    boolean inAttesaDiBobine() { JSONArray q = domande().optJSONArray("domande"); return q != null && q.length() > 0; }
+    /** Salva le domande e restituisce quelle nuove, da notificare. Quelle gia' risposte e non ancora consegnate restano fuori. */
+    synchronized List<JSONObject> domande(JSONObject s) throws JSONException {
+        JSONArray q = s.optJSONArray("domande"), n = new JSONArray(); List<JSONObject> nuove = new ArrayList<>(); JSONObject r = risposte(); Set<String> gia = p.getStringSet("avvisate", new HashSet<>()), ora = new HashSet<>();
+        for (int i = 0; q != null && i < q.length(); i++) { JSONObject x = q.getJSONObject(i); String id = x.getString("id"); if (r.has(id)) continue; n.put(x); ora.add(id); if (!gia.contains(id)) nuove.add(x); }
+        p.edit().putString("domande", new JSONObject().put("domande", n).put("bobine", s.optJSONArray("bobine") == null ? new JSONArray() : s.optJSONArray("bobine")).toString()).putStringSet("avvisate", ora).commit();
+        return nuove;
+    }
+    synchronized JSONObject risposte() { try { return new JSONObject(p.getString("risposte", "{}")); } catch (JSONException e) { return new JSONObject(); } }
+    synchronized void rispondi(String id, JSONArray bobine) throws JSONException {
+        JSONObject q = domande(); JSONArray v = q.optJSONArray("domande"), n = new JSONArray(); for (int i = 0; v != null && i < v.length(); i++) if (!v.getJSONObject(i).optString("id").equals(id)) n.put(v.get(i));
+        p.edit().putString("risposte", risposte().put(id, bobine).toString()).putString("domande", q.put("domande", n).toString()).commit();
+    }
+    synchronized void consegnata(String id) { JSONObject r = risposte(); r.remove(id); p.edit().putString("risposte", r.toString()).commit(); }
+
+    String esitoAggiornamento() { return p.getString("esitoAgg", ""); }
+    void esitoAggiornamento(String s) { p.edit().putString("esitoAgg", s).commit(); }
+
+    /** Stampe consegnate negli ultimi 7 giorni di cui manca l'esito. */
+    synchronized List<JSONObject> senzaEsito() {
+        List<JSONObject> l = new ArrayList<>(); JSONArray v = ultime();
+        for (int i = 0; i < v.length(); i++) { JSONObject e = v.optJSONObject(i);
+            if (e.optString("consegna").equals("Consegnata al Mac") && !e.has("esito") && System.currentTimeMillis() - java.time.Instant.parse(e.optString("fine")).toEpochMilli() < 7 * 86400000L) l.add(e); }
+        return l;
+    }
+
+    synchronized JSONArray ultime() { try { return new JSONArray(p.getString("ultime", "[]")); } catch (JSONException e) { return new JSONArray(); } }
+    /** Aggiunge o aggiorna una stampa nell'elenco mostrato. */
+    synchronized void mostra(JSONObject e, String consegna) throws JSONException {
+        JSONArray v = ultime(), n = new JSONArray(); JSONObject x = new JSONObject(e.toString()).put("consegna", consegna); boolean messo = false;
+        for (int i = 0; i < v.length(); i++) if (v.getJSONObject(i).optString("id").equals(e.optString("id"))) { n.put(x); messo = true; } else n.put(v.get(i));
+        if (!messo) { JSONArray q = new JSONArray().put(x); for (int i = 0; i < n.length() && i < 19; i++) q.put(n.get(i)); n = q; }
+        p.edit().putString("ultime", n.toString()).commit();
+    }
+
+    String grammi(JSONObject e) {
+        boolean incerta = e.optString("stato").equals("incerta");
+        JSONObject s = e.optJSONObject("slice"); JSONObject x0 = e.optJSONObject("esito");
+        if (s == null && x0 != null && x0.optString("stato").equals("non_scalata")) return "Grammi non disponibili";
+        if (s == null) return incerta ? "Fine non vista, da verificare" : "Grammi letti dal Mac";
+        JSONArray f = s.optJSONArray("filamenti"); StringBuilder b = new StringBuilder(); double q = incerta ? 1 : e.optInt("percento") / 100.0;
+        for (int i = 0; f != null && i < f.length(); i++) { JSONObject x = f.optJSONObject(i); if (i > 0) b.append(" + "); b.append(String.format(Locale.ITALY, "%.2f g · %s", x.optDouble("g") * q, nome(x))); }
+        if (incerta) return b + " previsti, vista fino al " + e.optInt("percento") + "%";
+        return b + (q < 1 ? " (interrotta al " + e.optInt("percento") + "%)" : "");
+    }
+}

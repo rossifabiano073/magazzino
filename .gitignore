@@ -1,0 +1,9 @@
+# segreti e file prodotti: mai nel repo
+config*.json
+firma.*
+*.jks
+*.pass
+*.apk
+*.idsig
+dist/
+.DS_Store
