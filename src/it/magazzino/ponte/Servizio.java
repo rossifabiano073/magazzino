@@ -33,7 +33,7 @@ public class Servizio extends Service {
     private boolean chiamato;
     private String mostrato = "";
     private long ultimaPosta, ultimaRicercaMac = -600000, ultimaLettura, ultimoSchermo;
-    private boolean avvisataOk = true; // si avvisa solo quando il via libera arriva, non a ogni riavvio
+    private Thread filoTelegram; private final Object codaTelegram = new Object(); private boolean chiamatoTelegram;
 
     static void avvia(Context c, String azione) {
         try { c.startForegroundService(new Intent(c, Servizio.class).setAction(azione)); }
@@ -41,7 +41,7 @@ public class Servizio extends Service {
     }
 
     private final ConnectivityManager.NetworkCallback ascolto = new ConnectivityManager.NetworkCallback() {
-        @Override public void onAvailable(Network n) { rete = n; if (mqtt != null) mqtt.close(); sveglia(); }
+        @Override public void onAvailable(Network n) { rete = n; if (mqtt != null) mqtt.close(); sveglia(); svegliaTelegram(); }
         @Override public void onLost(Network n) { if (n.equals(rete)) { rete = null; if (mqtt != null) mqtt.close(); sveglia(); } }
     };
     private final BroadcastReceiver hotspotCambiato = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { sveglia(); } };
@@ -87,7 +87,8 @@ public class Servizio extends Service {
         cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), ascolto);
         IntentFilter h = new IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED");
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(hotspotCambiato, h, RECEIVER_EXPORTED); else registerReceiver(hotspotCambiato, h);
-        filo = new Thread(this::ciclo, "stampante"); filo.start();
+        filo = new Thread(this::ciclo, "stampante"); filo.start(); d.raccogli(); avvisaDomande();
+        filoTelegram = new Thread(this::telegram, "telegram"); filoTelegram.start();
     }
 
     @Override public int onStartCommand(Intent i, int f, int id) {
@@ -96,13 +97,14 @@ public class Servizio extends Service {
                 PendingIntent.getBroadcast(this, 0, new Intent(this, Avvio.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         if (i != null && "riprova".equals(i.getAction())) { ultimaRicercaMac = -600000; if (mqtt != null) mqtt.close(); }
         if (i != null && "comando".equals(i.getAction())) { String a = i.getStringExtra("azione"), l = i.getStringExtra("lavoro"); int v = i.getIntExtra("valore", 0); if (a != null) comandi.execute(() -> comanda(a, v, l)); return START_STICKY; }
+        if (i != null && "telegram".equals(i.getAction())) { svegliaTelegram(); avvisaDomande(); consegna(true); return START_STICKY; }
         if (i != null && "abbina".equals(i.getAction())) { String c = i.getStringExtra("codice"); if (c != null) posta.execute(() -> abbina(c)); return START_STICKY; }
-        sveglia.acquire(30000); sveglia(); consegna(true);
+        sveglia.acquire(30000); sveglia(); consegna(true); avvisaDomande();
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
-        cm.unregisterNetworkCallback(ascolto); unregisterReceiver(hotspotCambiato); Thread t = filo; filo = null; if (t != null) t.interrupt(); if (mqtt != null) mqtt.close();
+        filoTelegram = null; svegliaTelegram(); cm.unregisterNetworkCallback(ascolto); unregisterReceiver(hotspotCambiato); Thread t = filo; filo = null; if (t != null) t.interrupt(); if (mqtt != null) mqtt.close();
         comandi.shutdownNow(); posta.shutdownNow(); previsioni.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); super.onDestroy();
     }
     @Override public IBinder onBind(Intent i) { return null; }
@@ -121,6 +123,29 @@ public class Servizio extends Service {
             }
         } catch (InterruptedException x) { Thread.currentThread().interrupt(); return; } catch (Exception x) { esito = "Nessuna rete: accendi l'hotspot o collega il Wi-Fi."; }
         d.esitoAbbina = esito; cambiato(); if (d.abbinata()) consegna(true);
+    }
+
+    // ---- Domande sulle bobine: notifica sul telefono e messaggio Telegram
+
+    /** Notifica le domande nuove, toglie quelle chiuse e avvisa il filo di Telegram. */
+    private synchronized void avvisaDomande() {
+        NotificationManager nm = getSystemService(NotificationManager.class); Set<String> prima = d.avvisate(), ora = new HashSet<>();
+        for (JSONObject q : d.registro.aperte()) { String id = q.optString("id"); ora.add(id); if (!prima.contains(id)) nm.notify("domanda", id.hashCode(), new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica)
+                .setContentTitle("Quali bobine hai usato?").setContentText(q.optString("nome")).setContentIntent(apri()).setAutoCancel(true).build()); }
+        for (String id : prima) if (!ora.contains(id)) nm.cancel("domanda", id.hashCode());
+        if (!prima.equals(ora)) { d.avvisate(ora); svegliaTelegram(); cambiato(); }
+    }
+    private void svegliaTelegram() { synchronized (codaTelegram) { chiamatoTelegram = true; codaTelegram.notifyAll(); } }
+    private void telegram() {
+        while (filoTelegram == Thread.currentThread()) {
+            long attesa; String esito = "";
+            try { if (d.telegram.abbinato() && !d.registro.aperte().isEmpty()) sveglia.acquire(30000); attesa = d.telegram.giro(); }
+            catch (Telegram.Errore e) { esito = e.getMessage() + "."; attesa = Math.max(60, e.dopo) * 1000L; }
+            catch (Exception e) { esito = "Telegram non raggiungibile: riprovo da solo."; attesa = 60000; }
+            boolean cambio = !esito.equals(d.esitoTelegram); d.esitoTelegram = esito; int aperte = d.registro.aperte().size();
+            if (cambio || aperte != d.avvisate().size() || !d.telegram.abbinato()) { boolean nuova = aperte != d.avvisate().size() && d.registro.inAttesa(); avvisaDomande(); cambiato(); if (nuova) consegna(true); }
+            synchronized (codaTelegram) { try { if (!chiamatoTelegram && attesa > 0) codaTelegram.wait(attesa); } catch (InterruptedException e) { return; } chiamatoTelegram = false; }
+        }
     }
 
     // ---- Comandi: partono solo da un tocco nell'app
@@ -174,7 +199,7 @@ public class Servizio extends Service {
                         if (t.inStampa()) { sveglia.acquire(10 * 60000L); accendi(); d.ultimaAttiva = SystemClock.elapsedRealtime(); } // solo mentre stampa
                         stato(true, descrivi(t));
                         d.vivo = new JSONObject(t.stato().toString()); if (c != null && c.riuscito(d.vivo)) chiudi(c, "");
-                        if (!finite.isEmpty()) { avvisataOk = false; cambiato(); ultimaLettura = SystemClock.elapsedRealtime(); completa(r, finite); consegna(true); }
+                        if (!finite.isEmpty()) { d.attendeVia(true); cambiato(); ultimaLettura = SystemClock.elapsedRealtime(); completa(r, finite); consegna(true); }
                         else if (!t.inStampa() && SystemClock.elapsedRealtime() - ultimaLettura > 60000 && !d.daCompletare().isEmpty()) { ultimaLettura = SystemClock.elapsedRealtime(); completa(r, d.daCompletare()); consegna(true); }
                         else consegna(false);
                         prevedi(r, t.stato()); monitora();
@@ -222,7 +247,7 @@ public class Servizio extends Service {
             if (prima || !e.isNull("slice")) getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, STAMPE).setSmallIcon(R.drawable.ic_notifica)
                     .setContentTitle(e.optString("nome")).setContentText(d.grammi(e)).setContentIntent(apri()).setAutoCancel(true).build());
         }
-        sendBroadcast(new Intent(CAMBIATO).setPackage(getPackageName()));
+        d.raccogli(); avvisaDomande(); cambiato();
     }
 
     /** A stampa appena partita legge quanto filamento serve, per avvisare se la bobina non basta. Al massimo tre tentativi. */
@@ -245,7 +270,7 @@ public class Servizio extends Service {
 
     private void consegna(boolean subito) {
         long ora = SystemClock.elapsedRealtime();
-        if (!d.abbinata() || !subito && (ora - ultimaPosta < 60000 || (!Principale.visibile && !d.inAttesaDiBobine() && d.inCoda().isEmpty() && d.senzaEsito().isEmpty() && d.risposte().length() == 0))) return;
+        if (!d.abbinata() || !subito && (ora - ultimaPosta < 60000 || (!Principale.visibile && !d.inAttesaDiBobine() && d.inCoda().isEmpty() && d.senzaEsito().isEmpty()))) return;
         ultimaPosta = ora;
         try { posta.execute(this::spedisci); } catch (RejectedExecutionException ignored) { }
     }
@@ -267,27 +292,24 @@ public class Servizio extends Service {
                     catch (Rete.Rifiutata x) { if (x.codice != 400) throw x; d.mostra(e, "Rifiutata dal dispositivo"); f.renameTo(new File(f.getPath() + ".rifiutata")); }
                 }
                 d.filamenti(s.optJSONArray("filamenti")); d.magazzino(s.optJSONArray("magazzino"));
-                JSONObject ris = d.risposte();
-                for (Iterator<String> i = ris.keys(); i.hasNext(); ) {
-                    String id = i.next();
-                    try { r.http("POST", host, porta, "/risposta", d.mac("token"), new JSONObject().put("id", id).put("bobine", ris.getJSONArray(id)).toString()); }
-                    catch (Rete.Rifiutata x) { if (x.codice != 400) throw x; } // non valida: il Mac la richiede
-                    d.consegnata(id);
+                d.registro.dalDispositivo(s.optJSONArray("domande")); List<JSONObject> ris = d.registro.daConsegnare();
+                for (JSONObject x : ris) {
+                    try { r.http("POST", host, porta, "/risposta", d.mac("token"), new JSONObject().put("id", x.getString("mac")).put("bobine", x.getJSONArray("risposta")).toString()); }
+                    catch (Rete.Rifiutata y) { if (y.codice != 400) throw y; } // non valida: il dispositivo la richiede
+                    d.registro.consegnata(x.getString("id"));
                 }
-                if (ris.length() > 0) s = new JSONObject(r.http("GET", host, porta, "/stato", d.mac("token"), null));
-                for (String id : d.chiuse(s)) getSystemService(NotificationManager.class).cancel("domanda", Integer.parseInt(id));
-                for (JSONObject q : d.domande(s)) getSystemService(NotificationManager.class).notify("domanda", Integer.parseInt(q.getString("id")), new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica)
-                        .setContentTitle("Quali bobine hai usato?").setContentText(q.optString("nome")).setContentIntent(apri()).setAutoCancel(true).build());
+                if (!ris.isEmpty()) d.registro.dalDispositivo(new JSONObject(r.http("GET", host, porta, "/stato", d.mac("token"), null)).optJSONArray("domande"));
                 for (JSONObject e : d.senzaEsito()) {
                     JSONObject x = new JSONObject(r.http("GET", host, porta, "/esito/" + e.optString("id"), d.mac("token"), null)).optJSONObject("esito");
                     if (x == null) continue;
-                    d.mostra(e.put("esito", x), e.optString("consegna"));
+                    d.mostra(e.put("esito", x), e.optString("consegna")); d.registro.chiudi(e.optString("id"));
                     if (x.optString("stato").equals("non_scalata")) getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica)
                             .setContentTitle(e.optString("nome") + ": da verificare").setContentText(x.optString("testo")).setStyle(new Notification.BigTextStyle().bigText(x.optString("testo"))).setContentIntent(apri()).setAutoCancel(true).build());
                 }
+                d.raccogli(); avvisaDomande();
                 if (!stampa && d.inCoda().isEmpty()) Aggiorna.controlla(this, d, r, host, porta, s.optJSONObject("app"));
                 d.okMac = true; mac("Raggiungibile" + (s.optString("modalita").equals("prova") ? " (scalo grammi in prova)" : "")); return;
-            } catch (Exception e) { errore = String.valueOf(e); }
+            } catch (Exception e) { errore = String.valueOf(e); avvisaDomande(); }
         }
         android.util.Log.i("Magazzino", "mac: " + errore);
         if (SystemClock.elapsedRealtime() - ultimaRicercaMac > 5 * 60000L) {
@@ -299,17 +321,20 @@ public class Servizio extends Service {
     }
 
     /** All'inizio di una stampa accende lo schermo; poi lo tiene acceso la schermata. Funziona se l'app era l'ultima aperta. */
-    @SuppressWarnings("deprecation") private void accendi() {
-        PowerManager pm = getSystemService(PowerManager.class); if (!d.schermo() || SystemClock.elapsedRealtime() - d.ultimaAttiva < 60000 || pm.isInteractive()) return;
+    private void accendi() {
+        if (SystemClock.elapsedRealtime() - d.ultimaAttiva >= 60000) illumina(); }
+    @SuppressWarnings("deprecation") private void illumina() {
+        PowerManager pm = getSystemService(PowerManager.class); if (!d.schermo() || pm.isInteractive()) return;
         d.accesoDaSolo = true; pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "magazzino:schermo").acquire(10000);
     }
     private void cambiato() { sendBroadcast(new Intent(CAMBIATO).setPackage(getPackageName())); }
     /** Aggiorna il cruscotto e avvisa una volta sola quando la stampante si puo' spegnere. */
     private void monitora() {
         long ora = SystemClock.elapsedRealtime(); boolean via = false;
-        if (!avvisataOk) { Monitor m = d.monitor(); via = m.stato == Monitor.Stato.OK; if (via) { avvisataOk = true;
+        if (stampa) { d.popup(""); if (!d.attendeVia()) { d.attendeVia(true); getSystemService(NotificationManager.class).cancel("spegni", 3); } }
+        else if (d.attendeVia()) { Monitor m = d.monitor(); via = m.stato == Monitor.Stato.OK; if (via) {
+            JSONObject e = d.ultime().optJSONObject(0); d.popup(e == null || e.optString("nome").isEmpty() ? "Stampa" : e.optString("nome")); d.attendeVia(false); illumina();
             getSystemService(NotificationManager.class).notify("spegni", 3, new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica).setContentTitle(m.titolo).setContentText(m.testo).setContentIntent(apri()).setAutoCancel(true).build()); } }
-        else if (stampa) { avvisataOk = false; getSystemService(NotificationManager.class).cancel("spegni", 3); }
         if (via || Principale.visibile && ora - ultimoSchermo > 1000) { ultimoSchermo = ora; cambiato(); }
     }
     private void mac(String s) { d.statoMac = s; cambiato(); }

@@ -32,6 +32,7 @@ public class Principale extends Activity {
     private static final Map<String, String[]> scelte = new HashMap<>(); // bobine toccate ma non ancora confermate
     private String domandeMostrate = "", bobineMostrate = "", stampeMostrate = "";
     private Lontano lontano;
+    private LinearLayout popup; private TextView popupNome, statoTelegram; private EditText codiceBot; private Button collegaTelegram, scollegaTelegram; private boolean mangia;
     private Button batteria, aggiorna, scorciatoia;
     private View comandi, luce, velocita, pausa, ferma; private TextView esitoComando; private long ignora;
     static volatile boolean visibile;
@@ -57,7 +58,7 @@ public class Principale extends Activity {
         for (int i = 0; i < 4; i++) { final int k = i; menu.addView(voci[i] = voce(NOMI[i], icone[i], v -> vai(k)), new LinearLayout.LayoutParams(-1, 0, 1)); }
         FrameLayout f = new FrameLayout(this); r.addView(f, new LinearLayout.LayoutParams(0, -1, 1));
         pagine[0] = cruscotto(); pagine[1] = magazzino(); pagine[2] = storico(); pagine[3] = impostazioni(); for (View v : pagine) f.addView(v, new FrameLayout.LayoutParams(-1, -1));
-        FrameLayout tutto = new FrameLayout(this); tutto.addView(r, new FrameLayout.LayoutParams(-1, -1)); lontano = new Lontano(this); lontano.setOnClickListener(v -> vicino()); tutto.addView(lontano, new FrameLayout.LayoutParams(-1, -1)); setContentView(tutto);
+        FrameLayout tutto = new FrameLayout(this); tutto.addView(r, new FrameLayout.LayoutParams(-1, -1)); lontano = new Lontano(this); lontano.setOnClickListener(v -> vicino()); tutto.addView(lontano, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(popup(), new FrameLayout.LayoutParams(-1, -1)); setContentView(tutto);
         if (!d.abbinata() || d.codice().isEmpty()) pagina = IMPOSTAZIONI;
         vai(pagina); schermo();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -74,7 +75,7 @@ public class Principale extends Activity {
 
     @Override public void onUserInteraction() { conta(); }
     @Override public void onWindowFocusChanged(boolean si) { super.onWindowFocusChanged(si); if (si) conta(); else orologio.removeCallbacks(allontana); } // con una finestra aperta sopra non parte
-    @Override public void onBackPressed() { if (lontano.getVisibility() == View.VISIBLE) vicino(); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (popup.getVisibility() == View.VISIBLE) chiudiPopup(); else if (lontano.getVisibility() == View.VISIBLE) vicino(); else super.onBackPressed(); }
     private void conta() { orologio.removeCallbacks(allontana); orologio.postDelayed(allontana, Lontano.DOPO); }
     private void lontano() {
         if (!visibile || !d.tieniAcceso() || pagina == IMPOSTAZIONI || getSystemService(android.view.accessibility.AccessibilityManager.class).isTouchExplorationEnabled()) return;
@@ -84,10 +85,26 @@ public class Principale extends Activity {
         d.vistaMostrata(true);
         lontano.sposta(); lontano.setVisibility(View.VISIBLE); luce(Lontano.luce()); barre(false); mostra();
     }
+    // ---- "Puoi spegnere" a schermo intero, finche' non lo si tocca
+
+    private View popup() {
+        popup = new LinearLayout(this); popup.setOrientation(LinearLayout.VERTICAL); popup.setGravity(Gravity.CENTER); popup.setPadding(88 * px, 32 * px, 88 * px, 24 * px); popup.setBackgroundColor(accento); popup.setVisibility(View.GONE); popup.setFocusable(true); popup.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE); popup.setOnClickListener(v -> chiudiPopup());
+        int su = getColor(R.color.su_accento); popupNome = scritta("", 20, su, false); popupNome.setGravity(Gravity.CENTER); popupNome.setMaxLines(1); popupNome.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); popup.addView(popupNome);
+        TextView t = scritta("Salvata, puoi spegnere la stampante", 56, su, true); t.setGravity(Gravity.CENTER); t.setMaxLines(3); t.setAutoSizeTextTypeUniformWithConfiguration(24, 56, 2, android.util.TypedValue.COMPLEX_UNIT_SP); popup.addView(t, new LinearLayout.LayoutParams(-1, 0, 1));
+        t = scritta("Tocca lo schermo per chiudere", 18, su, false); t.setGravity(Gravity.CENTER); popup.addView(t); return popup;
+    }
+    private void chiudiPopup() {
+        d.popup(""); ignora = SystemClock.elapsedRealtime() + 800; popup.setVisibility(View.GONE); getSystemService(NotificationManager.class).cancel("spegni", 3); boolean domanda = !d.registro.aperte().isEmpty();
+        if (lontano.getVisibility() == View.VISIBLE && (domanda || !bloccato())) vicino(); if (domanda) { vai(MAGAZZINO); ((ScrollView) ((ViewGroup) pagine[MAGAZZINO]).getChildAt(0)).scrollTo(0, 0); } mostra();
+    }
+    /** Il tocco che chiude una vista a schermo intero, anche se doppio, non deve finire su quello che c'e' sotto. */
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) mangia = SystemClock.elapsedRealtime() < ignora; if (mangia) { onUserInteraction(); return true; } return super.dispatchTouchEvent(e);
+    }
     private boolean bloccato() { return getSystemService(KeyguardManager.class).isKeyguardLocked(); }
     private void vicino() {
-        if (bloccato()) { getSystemService(KeyguardManager.class).requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { vicino(); } }); return; } // a telefono bloccato si vede solo la vista grande
-        ignora = SystemClock.elapsedRealtime() + 800; // il tocco che chiude la vista grande non deve finire su un comando
+        if (bloccato()) { getSystemService(KeyguardManager.class).requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { vicino(); if (!d.registro.aperte().isEmpty()) vai(MAGAZZINO); } }); return; } // a telefono bloccato si vede solo la vista grande
+        ignora = SystemClock.elapsedRealtime() + 800;
         lontano.setVisibility(View.GONE); luce(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); barre(true); vai(CRUSCOTTO); conta(); }
     private void luce(float l) { WindowManager.LayoutParams p = getWindow().getAttributes(); if (p.screenBrightness != l) { p.screenBrightness = l; getWindow().setAttributes(p); } }
     @SuppressWarnings("deprecation") private void barre(boolean si) {
@@ -146,7 +163,7 @@ public class Principale extends Activity {
     }
     /** Icona con la scritta sotto, come le voci del menu. */
     private View comando(LinearLayout l, View.OnClickListener c) {
-        View b = voce("", R.drawable.ic_pausa, v -> { if (SystemClock.elapsedRealtime() > ignora) c.onClick(v); }); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), null, fondo(0xFFFFFFFF)));
+        View b = voce("", R.drawable.ic_pausa, c); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), null, fondo(0xFFFFFFFF)));
         b.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo i) { super.onInitializeAccessibilityNodeInfo(v, i); i.setClassName(Button.class.getName()); } });
         l.addView(b, new LinearLayout.LayoutParams(0, -2, 1)); return b;
     }
@@ -199,6 +216,11 @@ public class Principale extends Activity {
         batteria = bottone("Consenti di restare attiva in background", false); batteria.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())))); contorno(batteria); c.addView(batteria);
         aggiorna = bottone("Consenti gli aggiornamenti automatici", false); aggiorna.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())))); contorno(aggiorna); c.addView(aggiorna);
 
+        c = scheda(s); c.addView(scritta("3. Telegram, se vuoi", 18, testo, true)); c.addView(scritta("Dopo una stampa con pausa le bobine si possono scegliere anche da Telegram. Crea un bot con @BotFather e scrivi qui il codice che ti dà. Resta solo su questo telefono.", 14, tenue, false));
+        codiceBot = campo(c, "Codice del bot", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); collegaTelegram = bottone("Collega Telegram", true); collegaTelegram.setOnClickListener(v -> telegram()); c.addView(collegaTelegram);
+        statoTelegram = scritta("", 16, testo, true); statoTelegram.setPadding(0, 8 * px, 0, 0); statoTelegram.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(statoTelegram);
+        scollegaTelegram = bottone("Scollega Telegram", false); contorno(scollegaTelegram); scollegaTelegram.setOnClickListener(v -> { d.telegram.collega(""); Servizio.avvia(this, "telegram"); mostra(); }); c.addView(scollegaTelegram);
+
         c = scheda(t); c.addView(scritta("Indirizzi", 18, testo, true)); c.addView(scritta("L'app li trova da sola: cambiali solo se serve.", 14, tenue, false));
         ipA1 = campo(c, "Indirizzo IP della stampante", d.ipA1(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         ipMac = campo(c, "Indirizzo IP del dispositivo", d.ipMac(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -211,6 +233,14 @@ public class Principale extends Activity {
         if (c.length() != 8) { codiceMac.setError("Il codice è di 8 caratteri"); codiceMac.requestFocus(); return; }
         ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(codiceMac.getWindowToken(), 0);
         try { startForegroundService(new Intent(this, Servizio.class).setAction("abbina").putExtra("codice", c)); } catch (RuntimeException e) { esitoAbbina.setText("Riprova tra qualche secondo."); }
+    }
+
+    private void telegram() {
+        String t = codiceBot.getText().toString().trim();
+        if (t.isEmpty() && d.telegram.attivo() && !d.telegram.abbinato()) d.telegram.nuovoCodice();
+        else if (!Telegram.plausibile(t)) { codiceBot.setError("Copia tutto il codice dato da BotFather, compresi i due punti"); codiceBot.requestFocus(); return; }
+        else d.telegram.collega(t);
+        codiceBot.setText(""); d.esitoTelegram = ""; ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(codiceBot.getWindowToken(), 0); Servizio.avvia(this, "telegram"); mostra();
     }
 
     private void salva() {
@@ -241,6 +271,8 @@ public class Principale extends Activity {
         indirizzo(ipA1, d.ipA1()); indirizzo(ipMac, d.ipMac());
         a1.setText(d.okA1 ? "Collegata" : d.statoA1); a1.setTextColor(d.okA1 ? accento : testo); mac.setText(d.statoMac.split(":")[0]); mac.setTextColor(d.okMac ? accento : testo);
         codice.setHint(d.codice().isEmpty() ? "8 caratteri" : "Salvato"); esitoAbbina.setText(!d.esitoAbbina.isEmpty() ? d.esitoAbbina : d.abbinata() ? "Abbinato." : "Non ancora abbinato.");
+        statoTelegram.setText(d.telegram.descrivi() + (d.telegram.attivo() && !d.esitoTelegram.isEmpty() ? "\n" + d.esitoTelegram : "")); scollegaTelegram.setVisibility(d.telegram.attivo() ? View.VISIBLE : View.GONE); codiceBot.setHint(d.telegram.attivo() ? "Salvato" : "");
+        popup.setVisibility(d.popup().isEmpty() ? View.GONE : View.VISIBLE); popupNome.setText(d.popup());
         batteria.setVisibility(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);
         aggiorna.setVisibility(getPackageManager().canRequestPackageInstalls() ? View.GONE : View.VISIBLE);
         versione.setText("Versione " + Aggiorna.nome(this) + (d.esitoAggiornamento().isEmpty() ? "" : "\nUltimo aggiornamento " + d.esitoAggiornamento()));
@@ -335,9 +367,8 @@ public class Principale extends Activity {
         Button ok = bottone("Conferma le bobine", true); c.addView(ok);
         ok.setOnClickListener(v -> {
             for (String y : scelta) if (y == null) { errore.setText("Scegli la bobina di ogni tratto"); errore.setVisibility(View.VISIBLE); return; }
-            try { d.rispondi(id, new JSONArray(Arrays.asList(scelta))); } catch (JSONException x) { return; }
-            scelte.remove(id); getSystemService(NotificationManager.class).cancel("domanda", Integer.parseInt(id));
-            Servizio.avvia(this, "controllo"); Toast.makeText(this, d.okMac ? "Bobine inviate" : "Salvate: le invio appena il dispositivo è raggiungibile", Toast.LENGTH_LONG).show(); mostra();
+            boolean prima = d.registro.rispondi(id, new JSONArray(Arrays.asList(scelta)), "telefono");
+            scelte.remove(id); Servizio.avvia(this, "telegram"); Toast.makeText(this, !prima ? "Avevi già risposto da un'altra parte" : d.okMac ? "Bobine inviate" : "Salvate: le invio appena il dispositivo è raggiungibile", Toast.LENGTH_LONG).show(); mostra();
         });
     }
 

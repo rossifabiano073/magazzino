@@ -22,6 +22,7 @@ final class Dati {
     /** Comando in attesa di conferma, e motivo dell'ultimo non riuscito. */
     volatile Comandi comando; volatile String esitoComando = "";
     private final SharedPreferences p;
+    final Domande registro; final Telegram telegram; volatile String esitoTelegram = "";
     volatile String statoA1 = "In attesa della rete", statoMac = "Non ancora contattato";
     volatile boolean okA1, okMac;
 
@@ -38,6 +39,8 @@ final class Dati {
             } catch (IOException | JSONException ignored) { }
         }
         conf = x;
+        registro = new Domande(p.getString("registro", "[]"), t -> p.edit().putString("registro", t).commit(), this::magazzino);
+        telegram = new Telegram(Telegram.BASE, p.getString("telegram", "{}"), t -> p.edit().putString("telegram", t).commit(), registro);
         if (!p.contains("telefono")) p.edit().putString("telefono", UUID.randomUUID().toString()).commit();
     }
 
@@ -115,26 +118,23 @@ final class Dati {
     long tentata(int versione) { return p.getLong("agg" + versione, 0); }
     void tentata(int versione, long quando) { p.edit().putLong("agg" + versione, quando).commit(); }
 
-    /** Stampe con pausa di cui il Mac chiede le bobine: {domande: [...], bobine: [...]}. */
-    synchronized JSONObject domande() { try { return new JSONObject(p.getString("domande", "{}")); } catch (JSONException e) { return new JSONObject(); } }
-    /** Domande avvisate e poi chiuse da un'altra parte (per esempio da un altro telefono): le notifiche vanno tolte. */
-    synchronized Set<String> chiuse(JSONObject s) throws JSONException {
-        Set<String> v = new HashSet<>(p.getStringSet("avvisate", new HashSet<>())); JSONArray q = s.optJSONArray("domande"); for (int i = 0; q != null && i < q.length(); i++) v.remove(q.getJSONObject(i).getString("id")); return v;
+    /** Domande aperte e bobine fra cui scegliere, per la pagina Magazzino. */
+    JSONObject domande() {
+        JSONArray q = new JSONArray(); for (JSONObject x : registro.aperte()) { x.remove("tg"); x.remove("assente"); x.remove("mac"); x.remove("ev"); q.put(x); }
+        try { return new JSONObject().put("domande", q).put("bobine", registro.bobine()); } catch (JSONException e) { return new JSONObject(); }
     }
-    boolean inAttesaDiBobine() { JSONArray q = domande().optJSONArray("domande"); return q != null && q.length() > 0; }
-    /** Salva le domande e restituisce quelle nuove, da notificare. Quelle gia' risposte e non ancora consegnate restano fuori. */
-    synchronized List<JSONObject> domande(JSONObject s) throws JSONException {
-        JSONArray q = s.optJSONArray("domande"), n = new JSONArray(); List<JSONObject> nuove = new ArrayList<>(); JSONObject r = risposte(); Set<String> gia = p.getStringSet("avvisate", new HashSet<>()), ora = new HashSet<>();
-        for (int i = 0; q != null && i < q.length(); i++) { JSONObject x = q.getJSONObject(i); String id = x.getString("id"); if (r.has(id)) continue; n.put(x); ora.add(id); if (!gia.contains(id)) nuove.add(x); }
-        p.edit().putString("domande", new JSONObject().put("domande", n).put("bobine", s.optJSONArray("bobine") == null ? new JSONArray() : s.optJSONArray("bobine")).toString()).putStringSet("avvisate", ora).commit();
-        return nuove;
-    }
-    synchronized JSONObject risposte() { try { return new JSONObject(p.getString("risposte", "{}")); } catch (JSONException e) { return new JSONObject(); } }
-    synchronized void rispondi(String id, JSONArray bobine) throws JSONException {
-        JSONObject q = domande(); JSONArray v = q.optJSONArray("domande"), n = new JSONArray(); for (int i = 0; v != null && i < v.length(); i++) if (!v.getJSONObject(i).optString("id").equals(id)) n.put(v.get(i));
-        p.edit().putString("risposte", risposte().put(id, bobine).toString()).putString("domande", q.put("domande", n).toString()).commit();
-    }
-    synchronized void consegnata(String id) { JSONObject r = risposte(); r.remove(id); p.edit().putString("risposte", r.toString()).commit(); }
+    boolean inAttesaDiBobine() { return !registro.aperte().isEmpty() || registro.inAttesa(); }
+    /** Fa nascere le domande delle stampe gia' salvate: si puo' ripetere senza creare doppioni. */
+    void raccogli() { JSONArray u = ultime(); for (int i = 0; i < u.length(); i++) registro.daStampa(u.optJSONObject(i), this::nome); }
+    Set<String> avvisate() { return new HashSet<>(p.getStringSet("avvisate", new HashSet<>())); }
+    void avvisate(Set<String> v) { p.edit().putStringSet("avvisate", v).commit(); }
+
+    /** Stampa finita di cui si deve ancora dire "puoi spegnere". Si conserva: vale anche se l'app riparte nel mezzo. */
+    boolean attendeVia() { return p.getBoolean("attendeVia", false); }
+    void attendeVia(boolean v) { if (v != attendeVia()) p.edit().putBoolean("attendeVia", v).commit(); }
+    /** Nome della stampa nell'avviso a schermo intero, vuoto se non c'e' nulla da mostrare. Resta finche' non lo si tocca. */
+    String popup() { return p.getString("popup", ""); }
+    void popup(String nome) { if (!nome.equals(popup())) p.edit().putString("popup", nome).commit(); }
 
     String esitoAggiornamento() { return p.getString("esitoAgg", ""); }
     void esitoAggiornamento(String s) { p.edit().putString("esitoAgg", s).commit(); }
