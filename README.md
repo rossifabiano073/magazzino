@@ -7,7 +7,7 @@ App Android per tenere un vecchio telefono accanto a una stampante 3D Bambu Lab 
 ## Che cosa fa
 
 - **Stampa**: avanzamento, ora di fine, strato e temperature. Dice "Salvata, puoi spegnere la stampante" solo quando la stampa è finita, i grammi sono salvati e l'ugello è sotto i 50 °C.
-- **Magazzino**: tutte le bobine con i grammi rimasti, prima quelle quasi finite. Dopo una stampa con cambio bobina chiede quali hai usato.
+- **Magazzino**: tutte le bobine con i grammi rimasti, prima quelle quasi finite. Dopo una stampa con cambio bobina chiede quali hai usato: le scegli da una griglia di bobine disegnate con il loro colore e quanto resta.
 - **Storico**: le ultime stampe e il loro esito.
 
 L'app ascolta soltanto: non avvia, non ferma e non spegne la stampante.

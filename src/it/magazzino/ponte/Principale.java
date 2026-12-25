@@ -206,7 +206,7 @@ public class Principale extends Activity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); p.topMargin = 12 * px; if (i % 3 > 0) p.setMarginStart(12 * px);
             if (i >= l.size()) { riga.addView(new View(this), p); continue; }
             JSONObject x = l.get(i); LinearLayout c = scheda(riga); c.setLayoutParams(p); double resto = x.optDouble("resto", 0), pieno = Math.max(resto, x.optDouble("totale", 1000)); boolean poca = resto < SCARSA;
-            LinearLayout h = new LinearLayout(this); h.setGravity(Gravity.CENTER_VERTICAL); pallino(h, x.optString("colore"), 20); TextView n = scritta(x.optString("nome"), 14, testo, true); n.setMinLines(2); n.setMaxLines(2); n.setGravity(Gravity.CENTER_VERTICAL); n.setEllipsize(android.text.TextUtils.TruncateAt.END); h.addView(n, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(h);
+            LinearLayout h = new LinearLayout(this); h.setGravity(Gravity.CENTER_VERTICAL); disegno(h, x, 48); TextView n = scritta(x.optString("nome"), 14, testo, true); n.setMinLines(2); n.setMaxLines(2); n.setGravity(Gravity.CENTER_VERTICAL); n.setEllipsize(android.text.TextUtils.TruncateAt.END); h.addView(n, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(h);
             LinearLayout z = new LinearLayout(this); z.setGravity(Gravity.BOTTOM); TextView g = scritta(String.format(Locale.ITALY, "%.0f g", resto), 22, poca ? avviso : testo, true); g.setFontFeatureSettings("tnum"); z.addView(g, new LinearLayout.LayoutParams(0, -2, 1)); z.addView(scritta(x.optString("id"), 14, tenue, false)); c.addView(z);
             ProgressBar q = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); q.setMax(1000); q.setProgress((int) (1000 * resto / Math.max(1, pieno))); q.setProgressTintList(ColorStateList.valueOf(poca ? avviso : accento)); q.setProgressBackgroundTintList(ColorStateList.valueOf(tenue)); q.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); c.addView(q, new LinearLayout.LayoutParams(-1, 8 * px));
             if (poca) c.addView(scritta("Quasi finita", 14, avviso, true));
@@ -243,18 +243,9 @@ public class Principale extends Activity {
         for (int i = 0; i < n; i++) {
             JSONObject x = t.optJSONObject(i); final int k = i; String z = String.format(Locale.ITALY, "%.1f mm", x.optDouble("z"));
             TextView e = scritta((i == 0 ? "Dall'inizio alla prima pausa" : n == 2 ? "Dopo la pausa, da " + z : "Dopo la pausa " + i + ", da " + z) + String.format(Locale.ITALY, ": %.2f g", x.optDouble("g")), 16, testo, true); e.setPadding(0, 16 * px, 0, 0); c.addView(e);
-            Button b = bottone(nome(scelta[k], bobine), false); b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); b.setPadding(16 * px, 0, 16 * px, 0); GradientDrawable g = fondo(scheda); g.setStroke(px, tenue);
+            Button b = bottone("", false); mostraScelta(b, scelta[k], bobine); b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); b.setPadding(12 * px, 6 * px, 16 * px, 6 * px); GradientDrawable g = fondo(scheda); g.setStroke(px, tenue);
             b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33888888), g, null)); ((LinearLayout.LayoutParams) b.getLayoutParams()).topMargin = 6 * px;
-            b.setOnClickListener(v -> {
-                List<String> nomi = new ArrayList<>(), valori = new ArrayList<>();
-                if (k > 0) { nomi.add("Stessa bobina di prima"); valori.add("="); }
-                for (int j = 0; j < bobine.length(); j++) { valori.add(bobine.optJSONObject(j).optString("id")); nomi.add(nome(valori.get(valori.size() - 1), bobine)); }
-                nomi.add("Non in magazzino, non togliere"); valori.add("nessuna");
-                new AlertDialog.Builder(this).setTitle(k == 0 ? "Bobina iniziale" : "Bobina dopo la pausa").setItems(nomi.toArray(new String[0]), (w, j) -> {
-                    if (valori.get(j).equals("=") && scelta[k - 1] == null) { errore.setText("Scegli prima la bobina del tratto precedente"); errore.setVisibility(View.VISIBLE); return; }
-                    scelta[k] = valori.get(j).equals("=") ? scelta[k - 1] : valori.get(j); b.setText(nome(scelta[k], bobine)); errore.setVisibility(View.GONE);
-                }).setNegativeButton("Annulla", null).show();
-            });
+            b.setOnClickListener(v -> scegli(k == 0 ? "Bobina iniziale" : "Bobina dopo la pausa", k > 0 ? scelta[k - 1] : null, scelta[k], bobine, y -> { scelta[k] = y; mostraScelta(b, y, bobine); errore.setVisibility(View.GONE); }));
             c.addView(b);
         }
         c.addView(errore);
@@ -265,6 +256,41 @@ public class Principale extends Activity {
             scelte.remove(id); getSystemService(NotificationManager.class).cancel("domanda", Integer.parseInt(id));
             Servizio.avvia(this, "controllo"); Toast.makeText(this, d.okMac ? "Bobine inviate al Mac" : "Salvate: le invio appena il Mac è raggiungibile", Toast.LENGTH_LONG).show(); mostra();
         });
+    }
+
+    /** Griglia di bobine disegnate con il loro colore e quanto resta. */
+    private void scegli(String titolo, String prima, String attuale, JSONArray bobine, java.util.function.Consumer<String> fatto) {
+        LinearLayout tutte = new LinearLayout(this); tutte.setOrientation(LinearLayout.VERTICAL); tutte.setPadding(16 * px, 0, 16 * px, 12 * px); ScrollView s = new ScrollView(this); s.addView(tutte);
+        AlertDialog a = new AlertDialog.Builder(this).setTitle(titolo).setView(s).setNegativeButton("Annulla", null).create();
+        List<String> id = new ArrayList<>(); if (prima != null && !prima.equals("nessuna")) id.add(prima); // quella di prima subito a portata di mano
+        for (int giro = 0; giro < 2; giro++) for (int i = 0; i < bobine.length(); i++) { // poi quelle gia' iniziate, infine le nuove
+            JSONObject x = bobine.optJSONObject(i); boolean iniziata = x.optDouble("resto") < x.optDouble("totale", 1000); if (iniziata == (giro == 0) && !x.optString("id").equals(prima)) id.add(x.optString("id")); }
+        id.add("nessuna");
+        LinearLayout riga = null;
+        for (int i = 0; i < id.size() || i % 4 != 0; i++) {
+            if (i % 4 == 0) { riga = new LinearLayout(this); riga.setBaselineAligned(false); tutte.addView(riga, new LinearLayout.LayoutParams(-1, -2)); }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); p.topMargin = 8 * px; if (i % 4 > 0) p.setMarginStart(8 * px);
+            if (i >= id.size()) { riga.addView(new View(this), p); continue; }
+            String y = id.get(i); JSONObject x = trova(y, bobine); boolean scelta = y.equals(attuale);
+            LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setGravity(Gravity.CENTER_HORIZONTAL); c.setPadding(8 * px, 10 * px, 8 * px, 10 * px); c.setFocusable(true); c.setSelected(scelta);
+            GradientDrawable g = fondo(scheda); g.setStroke(scelta ? 3 * px : px, scelta ? accento : tenue); c.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), g, null));
+            ImageView m = new ImageView(this); m.setImageDrawable(bobina(x)); c.addView(m, new LinearLayout.LayoutParams(72 * px, 72 * px));
+            TextView n = scritta(x == null ? "Non in magazzino" : x.optString("nome"), 14, testo, true); n.setGravity(Gravity.CENTER); n.setMinLines(2); n.setMaxLines(2); n.setEllipsize(android.text.TextUtils.TruncateAt.END); n.setPadding(0, 6 * px, 0, 0); c.addView(n);
+            TextView q = scritta(x == null ? "Non togliere nulla" : String.format(Locale.ITALY, "%.0f g · %s", x.optDouble("resto"), y), 14, tenue, false); q.setGravity(Gravity.CENTER); c.addView(q);
+            if (scelta || y.equals(prima)) { TextView e = scritta(scelta ? "Scelta" : "Come prima", 14, accento, true); e.setGravity(Gravity.CENTER); c.addView(e); }
+            c.setContentDescription(nome(y, bobine) + (scelta ? ", scelta" : y.equals(prima) ? ", come prima" : "")); c.setOnClickListener(v -> { fatto.accept(y); a.dismiss(); }); riga.addView(c, p);
+        }
+        a.show(); a.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * .92), -1);
+    }
+    private void mostraScelta(Button b, String id, JSONArray bobine) {
+        b.setText(nome(id, bobine)); Bobina m = id == null ? null : bobina(trova(id, bobine)); if (m != null) m.setBounds(0, 0, 40 * px, 40 * px); b.setCompoundDrawablesRelative(m, null, null, null); b.setCompoundDrawablePadding(12 * px);
+    }
+    private static JSONObject trova(String id, JSONArray bobine) { for (int i = 0; i < bobine.length(); i++) if (bobine.optJSONObject(i).optString("id").equals(id)) return bobine.optJSONObject(i); return null; }
+    private Bobina bobina(JSONObject x) {
+        if (x == null) return new Bobina("", 0, tenue, scheda); double resto = x.optDouble("resto", 0); return new Bobina(x.optString("colore"), resto / Math.max(1, Math.max(resto, x.optDouble("totale", 1000))), tenue, scheda);
+    }
+    private void disegno(LinearLayout l, JSONObject x, int lato) {
+        ImageView m = new ImageView(this); m.setImageDrawable(bobina(x)); m.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(lato * px, lato * px); p.setMarginEnd(10 * px); l.addView(m, p);
     }
 
     private static String nome(String id, JSONArray bobine) {
