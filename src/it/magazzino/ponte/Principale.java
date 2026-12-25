@@ -32,8 +32,8 @@ public class Principale extends Activity {
     private static final Map<String, String[]> scelte = new HashMap<>(); // bobine toccate ma non ancora confermate
     private String domandeMostrate = "", bobineMostrate = "", stampeMostrate = "";
     private Lontano lontano;
-    private Button batteria, aggiorna, scorciatoia, luce, velocita, pausa, ferma;
-    private View comandi; private TextView esitoComando; private long ignora;
+    private Button batteria, aggiorna, scorciatoia;
+    private View comandi, luce, velocita, pausa, ferma; private TextView esitoComando; private long ignora;
     static volatile boolean visibile;
     private int px, testo, tenue, scheda, accento, avviso;
     private final BroadcastReceiver cambi = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { mostra(); } };
@@ -135,7 +135,7 @@ public class Principale extends Activity {
     private void comandi(LinearLayout r) {
         LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setPadding(0, 8 * px, 0, 12 * px); r.addView(c, new LinearLayout.LayoutParams(-1, -2)); comandi = c; // sotto la parte che scorre
         esitoComando = scritta("", 14, avviso, true); esitoComando.setPadding(4 * px, 0, 4 * px, 6 * px); esitoComando.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(esitoComando);
-        LinearLayout l = new LinearLayout(this); c.addView(l);
+        LinearLayout l = new LinearLayout(this); l.setBackground(fondo(scheda)); l.setPadding(4 * px, 4 * px, 4 * px, 4 * px); c.addView(l);
         luce = comando(l, v -> { Boolean x = Comandi.luce(d.vivo); manda(Comandi.LUCE, x != null && x ? 0 : 1, null); });
         velocita = comando(l, v -> { String k = Comandi.lavoro(d.vivo); int ora = d.vivo.optInt("spd_lvl");
             new AlertDialog.Builder(this).setTitle("Velocità di stampa").setSingleChoiceItems(Comandi.VELOCI, ora - 1, (a, i) -> { a.dismiss(); if (i + 1 != ora) manda(Comandi.VELOCITA, i + 1, k); }).setNegativeButton("Annulla", null).show(); });
@@ -143,11 +143,12 @@ public class Principale extends Activity {
             new AlertDialog.Builder(this).setTitle("Riprendere la stampa?").setMessage("La stampante si muove subito. Controlla che la bobina sia pronta e che nessuno abbia le mani vicino.").setPositiveButton("Riprendi", (a, i) -> manda(Comandi.RIPRENDI, 0, k)).setNegativeButton("Annulla", null).show(); });
         ferma = comando(l, v -> { String k = Comandi.lavoro(d.vivo), n = d.vivo.optString("subtask_name");
             AlertDialog a = new AlertDialog.Builder(this).setTitle("Fermare la stampa?").setMessage((n.isEmpty() ? "La stampa" : "\u201c" + n + "\u201d") + " si interrompe e non si può riprendere.").setPositiveButton("Ferma la stampa", (x, i) -> manda(Comandi.FERMA, 0, k)).setNegativeButton("Continua a stampare", null).show(); a.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(avviso); });
-        ferma.setTextColor(avviso);
     }
-    private Button comando(LinearLayout l, View.OnClickListener c) {
-        Button b = bottone("", false); contorno(b); b.setTextSize(14); b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(4 * px, 0, 4 * px, 0); b.setOnClickListener(v -> { if (SystemClock.elapsedRealtime() > ignora) c.onClick(v); });
-        b.setMinHeight(48 * px); b.setMinimumHeight(48 * px); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); if (l.getChildCount() > 0) p.setMarginStart(8 * px); l.addView(b, p); return b;
+    /** Icona con la scritta sotto, come le voci del menu. */
+    private View comando(LinearLayout l, View.OnClickListener c) {
+        View b = voce("", R.drawable.ic_pausa, v -> { if (SystemClock.elapsedRealtime() > ignora) c.onClick(v); }); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), null, fondo(0xFFFFFFFF)));
+        b.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo i) { super.onInitializeAccessibilityNodeInfo(v, i); i.setClassName(Button.class.getName()); } });
+        l.addView(b, new LinearLayout.LayoutParams(0, -2, 1)); return b;
     }
     private void manda(String azione, int valore, String lavoro) {
         try { startForegroundService(new Intent(this, Servizio.class).setAction("comando").putExtra("azione", azione).putExtra("valore", valore).putExtra("lavoro", lavoro)); } catch (RuntimeException e) { d.esitoComando = "Comando non inviato. Riprova."; mostra(); }
@@ -155,11 +156,18 @@ public class Principale extends Activity {
     private void mostraComandi() {
         JSONObject v = d.vivo; boolean aspetta = d.comando != null, si = d.okA1 && !v.optString("gcode_state").isEmpty(), inPausa = v.optString("gcode_state").equals("PAUSE"); String e = aspetta ? "Aspetto la conferma della stampante…" : d.esitoComando;
         comandi.setVisibility(si || !e.isEmpty() ? View.VISIBLE : View.GONE); esitoComando.setVisibility(e.isEmpty() ? View.GONE : View.VISIBLE); if (!e.contentEquals(esitoComando.getText())) esitoComando.setText(e); esitoComando.setTextColor(aspetta ? tenue : avviso);
-        Boolean l = Comandi.luce(v); int s = v.optInt("spd_lvl"); testo(luce, l == null ? "Accendi\nluce" : l ? "Spegni\nluce" : "Accendi\nluce"); testo(velocita, "Velocità" + (s >= 1 && s <= 4 ? "\n" + Comandi.VELOCI[s - 1] : "")); testo(pausa, inPausa ? "Riprendi" : "Pausa"); testo(ferma, "Ferma");
+        Boolean l = Comandi.luce(v); boolean accesa = l != null && l; int s = v.optInt("spd_lvl"); String quale = s >= 1 && s <= 4 ? Comandi.VELOCI[s - 1] : "";
+        aspetto(luce, accesa ? R.drawable.ic_luce_accesa : R.drawable.ic_luce_spenta, l == null ? "Luce" : accesa ? "Luce accesa" : "Luce spenta", accesa ? "Spegni luce" : "Accendi luce", accesa ? accento : testo);
+        aspetto(velocita, R.drawable.ic_velocita, quale.isEmpty() ? "Velocità" : quale, ("Velocità " + quale).trim(), testo);
+        aspetto(pausa, inPausa ? R.drawable.ic_riprendi : R.drawable.ic_pausa, inPausa ? "Riprendi" : "Pausa", inPausa ? "Riprendi" : "Pausa", testo); aspetto(ferma, R.drawable.ic_ferma, "Ferma", "Ferma", avviso);
         attiva(luce, si && Comandi.ammesso(Comandi.LUCE, v), aspetta); attiva(velocita, si && Comandi.ammesso(Comandi.VELOCITA, v), aspetta); attiva(pausa, si && (inPausa || Comandi.ammesso(Comandi.PAUSA, v)), aspetta); attiva(ferma, si && Comandi.ammesso(Comandi.FERMA, v), aspetta);
     }
-    private static void testo(Button b, String s) { if (!s.contentEquals(b.getText())) { b.setText(s); b.setContentDescription(s.replace('\n', ' ')); } }
-    private static void attiva(Button b, boolean serve, boolean aspetta) { b.setVisibility(serve ? View.VISIBLE : View.GONE); b.setEnabled(!aspetta); b.setAlpha(aspetta ? .5f : 1); }
+    private static void aspetto(View b, int icona, String scritta, String descrizione, int colore) {
+        ImageView i = (ImageView) ((ViewGroup) b).getChildAt(0); TextView t = (TextView) ((ViewGroup) b).getChildAt(1);
+        if (!Integer.valueOf(icona).equals(i.getTag())) { i.setTag(icona); i.setImageResource(icona); } i.setImageTintList(ColorStateList.valueOf(colore)); t.setTextColor(colore);
+        if (!scritta.contentEquals(t.getText())) t.setText(scritta); if (!descrizione.contentEquals(b.getContentDescription())) b.setContentDescription(descrizione);
+    }
+    private static void attiva(View b, boolean serve, boolean aspetta) { b.setVisibility(serve ? View.VISIBLE : View.GONE); b.setEnabled(!aspetta); b.setAlpha(aspetta ? .5f : 1); }
 
     private View magazzino() {
         LinearLayout r = new LinearLayout(this); r.setPadding(12 * px, 0, 16 * px, 0); LinearLayout c = colonna(r, 1);
