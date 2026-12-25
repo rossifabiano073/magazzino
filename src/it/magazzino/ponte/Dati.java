@@ -19,6 +19,8 @@ final class Dati {
     /** Ultimo stato ricevuto dalla A1, per il cruscotto. */
     volatile JSONObject vivo = new JSONObject();
     volatile String esitoAbbina = "";
+    /** Comando in attesa di conferma, e motivo dell'ultimo non riuscito. */
+    volatile Comandi comando; volatile String esitoComando = "";
     private final SharedPreferences p;
     volatile String statoA1 = "In attesa della rete", statoMac = "Non ancora contattato";
     volatile boolean okA1, okMac;

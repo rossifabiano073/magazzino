@@ -14,7 +14,7 @@ final class Monitor {
 
     static final String INSUFFICIENTE = "Il filamento potrebbe non bastare";
     /** Durante la stampa la mancanza di filamento conta piu' di "Stampa in corso"; una pausa resta in primo piano. */
-    Monitor conFilamento(String scarsa) { return scarsa == null || stato != Stato.STAMPA ? this : new Monitor(Stato.ATTENZIONE, INSUFFICIENTE, scarsa + " Non spegnere la stampante."); }
+    Monitor conFilamento(String scarsa) { return scarsa == null || stato != Stato.STAMPA ? this : new Monitor(Stato.ATTENZIONE, INSUFFICIENTE, scarsa); }
 
     /** Confronta i grammi previsti con la bobina che verra' scalata (stessa scelta di scala-grammi.mjs). null = basta, o non si puo' sapere. */
     static String scarsa(JSONObject slice, JSONArray magazzino, java.util.function.Function<JSONObject, String> nome) {

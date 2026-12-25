@@ -32,7 +32,8 @@ public class Principale extends Activity {
     private static final Map<String, String[]> scelte = new HashMap<>(); // bobine toccate ma non ancora confermate
     private String domandeMostrate = "", bobineMostrate = "", stampeMostrate = "";
     private Lontano lontano;
-    private Button batteria, aggiorna, scorciatoia;
+    private Button batteria, aggiorna, scorciatoia, luce, velocita, pausa, ferma;
+    private View comandi; private TextView esitoComando; private long ignora;
     static volatile boolean visibile;
     private int px, testo, tenue, scheda, accento, avviso;
     private final BroadcastReceiver cambi = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { mostra(); } };
@@ -86,6 +87,7 @@ public class Principale extends Activity {
     private boolean bloccato() { return getSystemService(KeyguardManager.class).isKeyguardLocked(); }
     private void vicino() {
         if (bloccato()) { getSystemService(KeyguardManager.class).requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { vicino(); } }); return; } // a telefono bloccato si vede solo la vista grande
+        ignora = SystemClock.elapsedRealtime() + 800; // il tocco che chiude la vista grande non deve finire su un comando
         lontano.setVisibility(View.GONE); luce(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); barre(true); vai(CRUSCOTTO); conta(); }
     private void luce(float l) { WindowManager.LayoutParams p = getWindow().getAttributes(); if (p.screenBrightness != l) { p.screenBrightness = l; getWindow().setAttributes(p); } }
     @SuppressWarnings("deprecation") private void barre(boolean si) {
@@ -109,14 +111,16 @@ public class Principale extends Activity {
 
     private View cruscotto() {
         LinearLayout r = new LinearLayout(this); r.setPadding(12 * px, 0, 16 * px, 0);
-        LinearLayout s = colonna(r, 3), destra = new LinearLayout(this); destra.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(0, -1, 2); dp.setMarginStart(12 * px); r.addView(destra, dp);
+        LinearLayout sinistra = new LinearLayout(this); sinistra.setOrientation(LinearLayout.VERTICAL); r.addView(sinistra, new LinearLayout.LayoutParams(0, -1, 3));
+        ScrollView ss = new ScrollView(this); ss.setVerticalScrollBarEnabled(false); sinistra.addView(ss, new LinearLayout.LayoutParams(-1, 0, 1)); LinearLayout s = new LinearLayout(this); s.setOrientation(LinearLayout.VERTICAL); ss.addView(s); comandi(sinistra);
+        LinearLayout destra = new LinearLayout(this); destra.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(0, -1, 2); dp.setMarginStart(12 * px); r.addView(destra, dp);
         ScrollView st = new ScrollView(this); st.setVerticalScrollBarEnabled(false); destra.addView(st, new LinearLayout.LayoutParams(-1, 0, 1)); LinearLayout t = new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL); st.addView(t);
         avvisoScheda = scheda(s); avvisoScheda.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); avvisoTitolo = scritta("", 20, testo, true); avvisoTesto = scritta("", 14, testo, false); avvisoScheda.addView(avvisoTitolo); avvisoScheda.addView(avvisoTesto);
         LinearLayout c = scheda(s); nomeStampa = scritta("", 16, tenue, false); nomeStampa.setMaxLines(1); nomeStampa.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); c.addView(nomeStampa);
-        LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); percento = scritta("", 48, testo, true); percento.setFontFeatureSettings("tnum"); l.addView(percento);
+        LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); percento = scritta("", 40, testo, true); percento.setFontFeatureSettings("tnum"); l.addView(percento);
         resta = scritta("", 16, testo, false); resta.setGravity(Gravity.END); resta.setFontFeatureSettings("tnum"); l.addView(resta, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(l);
         barra = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); barra.setMax(100); barra.setProgressTintList(ColorStateList.valueOf(accento)); barra.setProgressBackgroundTintList(ColorStateList.valueOf(tenue)); c.addView(barra, new LinearLayout.LayoutParams(-1, 12 * px));
-        LinearLayout m = new LinearLayout(this); m.setPadding(0, 12 * px, 0, 0); strato = misura(m, "Strato"); ugello = misura(m, "Ugello"); piatto = misura(m, "Piatto"); versoUgello = sotto(ugello); versoPiatto = sotto(piatto); c.addView(m);
+        LinearLayout m = new LinearLayout(this); m.setPadding(0, 6 * px, 0, 0); strato = misura(m, "Strato"); ugello = misura(m, "Ugello"); piatto = misura(m, "Piatto"); versoUgello = sotto(ugello); versoPiatto = sotto(piatto); c.addView(m);
 
         daFare = scheda(t); daFare.addView(scritta("Da fare", 14, tenue, false)); daFareTesto = scritta("", 16, testo, true); daFare.addView(daFareTesto);
         scorciatoia = bottone("", true); scorciatoia.setOnClickListener(v -> vai(!d.abbinata() || d.codice().isEmpty() ? IMPOSTAZIONI : MAGAZZINO)); daFare.addView(scorciatoia);
@@ -125,6 +129,37 @@ public class Principale extends Activity {
         LinearLayout fissa = scheda(destra); fissa.setPadding(16 * px, 10 * px, 16 * px, 10 * px); ((LinearLayout.LayoutParams) fissa.getLayoutParams()).bottomMargin = 12 * px; a1 = collegamento(fissa, "Stampante"); mac = collegamento(fissa, "Dispositivo");
         return r;
     }
+
+    // ---- Comandi alla stampante, sempre visibili sotto la stampa
+
+    private void comandi(LinearLayout r) {
+        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setPadding(0, 8 * px, 0, 12 * px); r.addView(c, new LinearLayout.LayoutParams(-1, -2)); comandi = c; // sotto la parte che scorre
+        esitoComando = scritta("", 14, avviso, true); esitoComando.setPadding(4 * px, 0, 4 * px, 6 * px); esitoComando.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(esitoComando);
+        LinearLayout l = new LinearLayout(this); c.addView(l);
+        luce = comando(l, v -> { Boolean x = Comandi.luce(d.vivo); manda(Comandi.LUCE, x != null && x ? 0 : 1, null); });
+        velocita = comando(l, v -> { String k = Comandi.lavoro(d.vivo); int ora = d.vivo.optInt("spd_lvl");
+            new AlertDialog.Builder(this).setTitle("Velocità di stampa").setSingleChoiceItems(Comandi.VELOCI, ora - 1, (a, i) -> { a.dismiss(); if (i + 1 != ora) manda(Comandi.VELOCITA, i + 1, k); }).setNegativeButton("Annulla", null).show(); });
+        pausa = comando(l, v -> { String k = Comandi.lavoro(d.vivo); if (!d.vivo.optString("gcode_state").equals("PAUSE")) { manda(Comandi.PAUSA, 0, k); return; }
+            new AlertDialog.Builder(this).setTitle("Riprendere la stampa?").setMessage("La stampante si muove subito. Controlla che la bobina sia pronta e che nessuno abbia le mani vicino.").setPositiveButton("Riprendi", (a, i) -> manda(Comandi.RIPRENDI, 0, k)).setNegativeButton("Annulla", null).show(); });
+        ferma = comando(l, v -> { String k = Comandi.lavoro(d.vivo), n = d.vivo.optString("subtask_name");
+            AlertDialog a = new AlertDialog.Builder(this).setTitle("Fermare la stampa?").setMessage((n.isEmpty() ? "La stampa" : "\u201c" + n + "\u201d") + " si interrompe e non si può riprendere.").setPositiveButton("Ferma la stampa", (x, i) -> manda(Comandi.FERMA, 0, k)).setNegativeButton("Continua a stampare", null).show(); a.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(avviso); });
+        ferma.setTextColor(avviso);
+    }
+    private Button comando(LinearLayout l, View.OnClickListener c) {
+        Button b = bottone("", false); contorno(b); b.setTextSize(14); b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(4 * px, 0, 4 * px, 0); b.setOnClickListener(v -> { if (SystemClock.elapsedRealtime() > ignora) c.onClick(v); });
+        b.setMinHeight(48 * px); b.setMinimumHeight(48 * px); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); if (l.getChildCount() > 0) p.setMarginStart(8 * px); l.addView(b, p); return b;
+    }
+    private void manda(String azione, int valore, String lavoro) {
+        try { startForegroundService(new Intent(this, Servizio.class).setAction("comando").putExtra("azione", azione).putExtra("valore", valore).putExtra("lavoro", lavoro)); } catch (RuntimeException e) { d.esitoComando = "Comando non inviato. Riprova."; mostra(); }
+    }
+    private void mostraComandi() {
+        JSONObject v = d.vivo; boolean aspetta = d.comando != null, si = d.okA1 && !v.optString("gcode_state").isEmpty(), inPausa = v.optString("gcode_state").equals("PAUSE"); String e = aspetta ? "Aspetto la conferma della stampante…" : d.esitoComando;
+        comandi.setVisibility(si || !e.isEmpty() ? View.VISIBLE : View.GONE); esitoComando.setVisibility(e.isEmpty() ? View.GONE : View.VISIBLE); if (!e.contentEquals(esitoComando.getText())) esitoComando.setText(e); esitoComando.setTextColor(aspetta ? tenue : avviso);
+        Boolean l = Comandi.luce(v); int s = v.optInt("spd_lvl"); testo(luce, l == null ? "Accendi\nluce" : l ? "Spegni\nluce" : "Accendi\nluce"); testo(velocita, "Velocità" + (s >= 1 && s <= 4 ? "\n" + Comandi.VELOCI[s - 1] : "")); testo(pausa, inPausa ? "Riprendi" : "Pausa"); testo(ferma, "Ferma");
+        attiva(luce, si && Comandi.ammesso(Comandi.LUCE, v), aspetta); attiva(velocita, si && Comandi.ammesso(Comandi.VELOCITA, v), aspetta); attiva(pausa, si && (inPausa || Comandi.ammesso(Comandi.PAUSA, v)), aspetta); attiva(ferma, si && Comandi.ammesso(Comandi.FERMA, v), aspetta);
+    }
+    private static void testo(Button b, String s) { if (!s.contentEquals(b.getText())) { b.setText(s); b.setContentDescription(s.replace('\n', ' ')); } }
+    private static void attiva(Button b, boolean serve, boolean aspetta) { b.setVisibility(serve ? View.VISIBLE : View.GONE); b.setEnabled(!aspetta); b.setAlpha(aspetta ? .5f : 1); }
 
     private View magazzino() {
         LinearLayout r = new LinearLayout(this); r.setPadding(12 * px, 0, 16 * px, 0); LinearLayout c = colonna(r, 1);
@@ -201,7 +236,7 @@ public class Principale extends Activity {
         batteria.setVisibility(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);
         aggiorna.setVisibility(getPackageManager().canRequestPackageInstalls() ? View.GONE : View.VISIBLE);
         versione.setText("Versione " + Aggiorna.nome(this) + (d.esitoAggiornamento().isEmpty() ? "" : "\nUltimo aggiornamento " + d.esitoAggiornamento()));
-        schermo(); stampa(); domande(); bobine(); storia();
+        schermo(); stampa(); mostraComandi(); domande(); bobine(); storia();
     }
 
     private void stampa() {

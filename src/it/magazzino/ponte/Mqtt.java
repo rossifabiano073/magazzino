@@ -5,15 +5,16 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.SSLSocket;
 
-/** Client MQTT 3.1.1 minimo: ascolta i messaggi della stampante e chiede solo lo stato completo. */
+/** Client MQTT 3.1.1 minimo: ascolta i messaggi della stampante, chiede lo stato completo e manda i comandi toccati nell'app. */
 final class Mqtt implements Closeable {
     private static final int MAX = 4 << 20;
     private final SSLSocket s;
     private final DataInputStream in;
     private final OutputStream out;
+    private final String seriale;
 
     Mqtt(Rete r, String host, String codice, String seriale) throws IOException {
-        s = r.cifrata(host, 8883);
+        this.seriale = seriale; s = r.cifrata(host, 8883);
         try {
             in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
             out = s.getOutputStream();
@@ -27,11 +28,14 @@ final class Mqtt implements Closeable {
             if (c[1] != 0) throw new IOException("la stampante rifiuta il collegamento (" + c[1] + ")");
             b.reset(); d.writeShort(1); d.writeUTF("device/" + seriale + "/report"); d.writeByte(0);
             invia(0x82, b.toByteArray());
-            b.reset(); d.writeUTF("device/" + seriale + "/request");
-            d.write("{\"pushing\":{\"sequence_id\":\"0\",\"command\":\"pushall\"}}".getBytes(StandardCharsets.UTF_8));
-            invia(0x30, b.toByteArray());
+            manda("{\"pushing\":{\"sequence_id\":\"0\",\"command\":\"pushall\"}}");
             s.setSoTimeout(60000);
         } catch (IOException e) { s.close(); throw e; }
+    }
+
+    void manda(String json) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream(); DataOutputStream d = new DataOutputStream(b);
+        d.writeUTF("device/" + seriale + "/request"); d.write(json.getBytes(StandardCharsets.UTF_8)); invia(0x30, b.toByteArray());
     }
 
     static final class CodiceErrato extends IOException { CodiceErrato() { super("codice di accesso errato"); } }
@@ -62,7 +66,7 @@ final class Mqtt implements Closeable {
         byte[] c = new byte[n]; in.readFully(c); return c;
     }
 
-    private void invia(int tipo, byte[] c) throws IOException {
+    private synchronized void invia(int tipo, byte[] c) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream(); b.write(tipo); int n = c.length;
         do { int x = n & 127; n >>= 7; b.write(n > 0 ? x | 128 : x); } while (n > 0);
         b.write(c); out.write(b.toByteArray()); out.flush();

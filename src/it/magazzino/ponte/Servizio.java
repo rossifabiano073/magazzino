@@ -24,6 +24,8 @@ public class Servizio extends Service {
     private final ExecutorService posta = Executors.newSingleThreadExecutor();
     private final ExecutorService previsioni = Executors.newSingleThreadExecutor(); // legge i grammi a inizio stampa senza fermare l'ascolto
     private String prevista = ""; private int tentativi; private long ultimaPrevisione; private volatile boolean leggo;
+    private final ScheduledExecutorService comandi = Executors.newSingleThreadScheduledExecutor(); // a parte: la posta puo' restare ferma a cercare il dispositivo
+    private int numero = 40000 + new Random().nextInt(100000);
     private final Object avviso = new Object();
     private volatile Network rete;
     private volatile Thread filo;
@@ -93,6 +95,7 @@ public class Servizio extends Service {
         getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60000L,
                 PendingIntent.getBroadcast(this, 0, new Intent(this, Avvio.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         if (i != null && "riprova".equals(i.getAction())) { ultimaRicercaMac = -600000; if (mqtt != null) mqtt.close(); }
+        if (i != null && "comando".equals(i.getAction())) { String a = i.getStringExtra("azione"), l = i.getStringExtra("lavoro"); int v = i.getIntExtra("valore", 0); if (a != null) comandi.execute(() -> comanda(a, v, l)); return START_STICKY; }
         if (i != null && "abbina".equals(i.getAction())) { String c = i.getStringExtra("codice"); if (c != null) posta.execute(() -> abbina(c)); return START_STICKY; }
         sveglia.acquire(30000); sveglia(); consegna(true);
         return START_STICKY;
@@ -100,7 +103,7 @@ public class Servizio extends Service {
 
     @Override public void onDestroy() {
         cm.unregisterNetworkCallback(ascolto); unregisterReceiver(hotspotCambiato); Thread t = filo; filo = null; if (t != null) t.interrupt(); if (mqtt != null) mqtt.close();
-        posta.shutdownNow(); previsioni.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); super.onDestroy();
+        comandi.shutdownNow(); posta.shutdownNow(); previsioni.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); super.onDestroy();
     }
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -119,6 +122,19 @@ public class Servizio extends Service {
         } catch (InterruptedException x) { Thread.currentThread().interrupt(); return; } catch (Exception x) { esito = "Nessuna rete: accendi l'hotspot o collega il Wi-Fi."; }
         d.esitoAbbina = esito; cambiato(); if (d.abbinata()) consegna(true);
     }
+
+    // ---- Comandi: partono solo da un tocco nell'app
+
+    private void comanda(String azione, int valore, String lavoro) {
+        Mqtt m = mqtt; JSONObject v = d.vivo; if (d.comando != null) return;
+        if (m == null || !d.okA1) { d.esitoComando = "Stampante non collegata: comando non inviato."; cambiato(); return; }
+        if (!Comandi.ammesso(azione, v) || !azione.equals(Comandi.LUCE) && !Comandi.lavoro(v).equals(lavoro)) { d.esitoComando = "La stampa è cambiata: comando non inviato."; cambiato(); return; }
+        Comandi c = new Comandi(azione, valore, ++numero); d.esitoComando = ""; d.comando = c; cambiato();
+        try { m.manda(c.messaggio()); comandi.schedule(() -> chiudi(c, Comandi.MUTA), c.attesa(), TimeUnit.MILLISECONDS); }
+        catch (IOException | JSONException e) { chiudi(c, "Collegamento caduto: controlla la stampante prima di riprovare."); }
+    }
+    private synchronized void chiudi(Comandi c, String esito) { if (d.comando != c) return; d.comando = null; d.esitoComando = esito; cambiato();
+        if (!esito.isEmpty()) try { comandi.schedule(() -> { if (d.comando == null && d.esitoComando.equals(esito)) { d.esitoComando = ""; cambiato(); } }, 20, TimeUnit.SECONDS); } catch (RejectedExecutionException ignored) { } }
 
     private Rete rete(String impronta) throws Exception { return new Rete(impronta, presa()); }
     private Rete.Presa presa() throws IOException {
@@ -147,8 +163,9 @@ public class Servizio extends Service {
                     mqtt = m; t.collegata(); d.vivo = new JSONObject(); errori = 0; stato(true, "Collegata"); consegna(true);
                     while (filo == Thread.currentThread()) {
                         byte[] b = m.leggi(); if (b == null) continue;
-                        JSONObject p; try { p = new JSONObject(new String(b, StandardCharsets.UTF_8)).optJSONObject("print"); } catch (JSONException e) { continue; }
-                        if (p == null) continue;
+                        JSONObject p; try { p = new JSONObject(new String(b, StandardCharsets.UTF_8)); } catch (JSONException e) { continue; }
+                        Comandi c = d.comando; if (c != null) { String no = c.risposta(p); if (no != null) chiudi(c, no); }
+                        p = p.optJSONObject("print"); if (p == null) { if (c != null && c.riuscito(d.vivo)) chiudi(c, ""); continue; }
                         String prima = t.memoria().toString();
                         List<JSONObject> finite = t.aggiorna(p, Instant.now());
                         for (JSONObject e : finite) { e.put("stampante", d.a1("seriale")).put("da", d.telefono()); d.accoda(e); d.mostra(e, "In attesa del dispositivo"); }
@@ -156,13 +173,13 @@ public class Servizio extends Service {
                         stampa = t.inStampa() || t.memoria().has("corrente");
                         if (t.inStampa()) { sveglia.acquire(10 * 60000L); accendi(); d.ultimaAttiva = SystemClock.elapsedRealtime(); } // solo mentre stampa
                         stato(true, descrivi(t));
-                        d.vivo = new JSONObject(t.stato().toString());
+                        d.vivo = new JSONObject(t.stato().toString()); if (c != null && c.riuscito(d.vivo)) chiudi(c, "");
                         if (!finite.isEmpty()) { avvisataOk = false; cambiato(); ultimaLettura = SystemClock.elapsedRealtime(); completa(r, finite); consegna(true); }
                         else if (!t.inStampa() && SystemClock.elapsedRealtime() - ultimaLettura > 60000 && !d.daCompletare().isEmpty()) { ultimaLettura = SystemClock.elapsedRealtime(); completa(r, d.daCompletare()); consegna(true); }
                         else consegna(false);
                         prevedi(r, t.stato()); monitora();
                     }
-                } finally { mqtt = null; d.okA1 = false; d.vivo = new JSONObject(); }
+                } finally { mqtt = null; d.okA1 = false; d.vivo = new JSONObject(); Comandi c = d.comando; if (c != null) chiudi(c, "Collegamento caduto: controlla la stampante prima di riprovare."); }
             } catch (InterruptedException e) { return;
             } catch (Mqtt.CodiceErrato e) { stato(false, "Codice di accesso errato"); try { attendi(0); } catch (InterruptedException x) { return; }
             } catch (Exception e) {

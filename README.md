@@ -14,7 +14,11 @@ App Android per tenere un vecchio telefono accanto a una stampante 3D Bambu Lab 
 - **Magazzino**: tutte le bobine con i grammi rimasti, prima quelle quasi finite. Dopo una stampa con cambio bobina chiede quali hai usato: le scegli da una griglia di bobine disegnate con il loro colore e quanto resta.
 - **Storico**: le ultime stampe e il loro esito.
 
-L'app ascolta soltanto: non avvia, non ferma e non spegne la stampante.
+- **Comandi**: luce, velocità, pausa, riprendi e ferma. Un comando risulta riuscito solo quando la stampante lo conferma. Prima di fermare o riprendere chiede conferma.
+
+L'app non avvia stampe e non spegne la stampante.
+
+Con i firmware recenti la stampante può rifiutare i comandi delle app non di Bambu Lab: in quel caso l'app lo scrive. Stato, grammi e bobine funzionano lo stesso.
 
 ## Installazione
 
