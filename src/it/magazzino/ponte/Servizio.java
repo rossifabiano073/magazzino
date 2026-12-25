@@ -22,6 +22,8 @@ public class Servizio extends Service {
     private ConnectivityManager cm;
     private PowerManager.WakeLock sveglia;
     private final ExecutorService posta = Executors.newSingleThreadExecutor();
+    private final ExecutorService previsioni = Executors.newSingleThreadExecutor(); // legge i grammi a inizio stampa senza fermare l'ascolto
+    private String prevista = ""; private int tentativi; private long ultimaPrevisione; private volatile boolean leggo;
     private final Object avviso = new Object();
     private volatile Network rete;
     private volatile Thread filo;
@@ -98,7 +100,7 @@ public class Servizio extends Service {
 
     @Override public void onDestroy() {
         cm.unregisterNetworkCallback(ascolto); unregisterReceiver(hotspotCambiato); Thread t = filo; filo = null; if (t != null) t.interrupt(); if (mqtt != null) mqtt.close();
-        posta.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); super.onDestroy();
+        posta.shutdownNow(); previsioni.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); super.onDestroy();
     }
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -106,12 +108,12 @@ public class Servizio extends Service {
     private void attendi(long ms) throws InterruptedException { synchronized (avviso) { if (!chiamato) avviso.wait(ms); chiamato = false; } }
 
     private void abbina(String codice) {
-        d.esitoAbbina = "Cerco il Mac…"; cambiato(); String esito = "Mac non trovato. Controlla che sia acceso e sulla rete di questo telefono.";
+        d.esitoAbbina = "Cerco il dispositivo…"; cambiato(); String esito = "Dispositivo non trovato. Controlla che sia acceso e sulla rete di questo telefono.";
         try {
             Rete.Presa p = presa();
             fuori: for (InterfaceAddress i : vicine()) for (String host : Rete.aperti(i.getAddress(), 3480, h -> true, false)) {
                 try { d.abbina(Abbina.chiedi(p, host, 3480, codice)); esito = "Abbinato."; ultimaRicercaMac = -600000; if (mqtt != null) mqtt.close(); sveglia(); break fuori; }
-                catch (Rete.Rifiutata x) { esito = x.codice == 403 ? "Codice errato. Controllalo e riprova." : x.codice == 404 ? "Codice scaduto. Creane uno nuovo sul Mac." : "Il Mac non è pronto (" + x.codice + ")."; }
+                catch (Rete.Rifiutata x) { esito = x.codice == 403 ? "Codice errato. Controllalo e riprova." : x.codice == 404 ? "Codice scaduto. Creane uno nuovo sul dispositivo." : "Il dispositivo non è pronto (" + x.codice + ")."; }
                 catch (Exception x) { android.util.Log.i("Magazzino", "abbinamento: " + x); }
             }
         } catch (InterruptedException x) { Thread.currentThread().interrupt(); return; } catch (Exception x) { esito = "Nessuna rete: accendi l'hotspot o collega il Wi-Fi."; }
@@ -137,7 +139,7 @@ public class Servizio extends Service {
         Tracciatore t = new Tracciatore(d.memoria()); int errori = 0;
         while (filo == Thread.currentThread()) {
             try {
-                if (!d.abbinata()) { stato(false, "Da abbinare al Mac"); attendi(0); continue; }
+                if (!d.abbinata()) { stato(false, "Da abbinare"); attendi(0); continue; }
                 if (assente()) { stato(false, "In attesa di hotspot o Wi-Fi"); attendi(30000); continue; }
                 if (d.codice().isEmpty()) { stato(false, "Inserisci il codice di accesso"); attendi(0); continue; }
                 Rete r = rete(d.a1("impronta"));
@@ -149,16 +151,16 @@ public class Servizio extends Service {
                         if (p == null) continue;
                         String prima = t.memoria().toString();
                         List<JSONObject> finite = t.aggiorna(p, Instant.now());
-                        for (JSONObject e : finite) { e.put("stampante", d.a1("seriale")).put("da", d.telefono()); d.accoda(e); d.mostra(e, "In attesa del Mac"); }
+                        for (JSONObject e : finite) { e.put("stampante", d.a1("seriale")).put("da", d.telefono()); d.accoda(e); d.mostra(e, "In attesa del dispositivo"); }
                         if (!prima.equals(t.memoria().toString())) d.memoria(t.memoria());
                         stampa = t.inStampa() || t.memoria().has("corrente");
-                        if (t.inStampa()) sveglia.acquire(10 * 60000L); // solo mentre stampa
+                        if (t.inStampa()) { sveglia.acquire(10 * 60000L); accendi(); d.ultimaAttiva = SystemClock.elapsedRealtime(); } // solo mentre stampa
                         stato(true, descrivi(t));
                         d.vivo = new JSONObject(t.stato().toString());
                         if (!finite.isEmpty()) { avvisataOk = false; cambiato(); ultimaLettura = SystemClock.elapsedRealtime(); completa(r, finite); consegna(true); }
                         else if (!t.inStampa() && SystemClock.elapsedRealtime() - ultimaLettura > 60000 && !d.daCompletare().isEmpty()) { ultimaLettura = SystemClock.elapsedRealtime(); completa(r, d.daCompletare()); consegna(true); }
                         else consegna(false);
-                        monitora();
+                        prevedi(r, t.stato()); monitora();
                     }
                 } finally { mqtt = null; d.okA1 = false; d.vivo = new JSONObject(); }
             } catch (InterruptedException e) { return;
@@ -167,11 +169,11 @@ public class Servizio extends Service {
                 if (filo != Thread.currentThread()) return;
                 android.util.Log.i("Magazzino", "stampante: " + e);
                 if (assente()) continue;
-                stato(false, "Cerco la A1");
+                stato(false, "La sto cercando");
                 try {
                     String ip = cerca(d.a1("impronta"), 8883);
                     if (ip != null && !ip.equals(d.ipA1())) { d.trovato(true, ip); continue; }
-                    stato(false, "A1 non raggiungibile, riprovo da solo"); attendi(++errori < 6 ? 15000 : 5 * 60000L); } catch (InterruptedException x) { return; } catch (Exception x) { android.util.Log.i("Magazzino", "ricerca: " + x); }
+                    stato(false, "Non raggiungibile: riprovo da solo"); attendi(++errori < 6 ? 15000 : 5 * 60000L); } catch (InterruptedException x) { return; } catch (Exception x) { android.util.Log.i("Magazzino", "ricerca: " + x); }
             }
         }
     }
@@ -199,11 +201,29 @@ public class Servizio extends Service {
                 catch (IOException x) { android.util.Log.i("Magazzino", "slice: " + x); Thread.sleep(4000); }
             }
             boolean prima = !e.optBoolean("tentato"); e.put("tentato", true).put("letture", Math.min(Monitor.PROVE, e.optInt("letture") + 1));
-            if (new File(d.coda, e.optString("id") + ".json").exists()) { d.accoda(e); d.mostra(e, "In attesa del Mac"); }
+            if (new File(d.coda, e.optString("id") + ".json").exists()) { d.accoda(e); d.mostra(e, "In attesa del dispositivo"); }
             if (prima || !e.isNull("slice")) getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, STAMPE).setSmallIcon(R.drawable.ic_notifica)
                     .setContentTitle(e.optString("nome")).setContentText(d.grammi(e)).setContentIntent(apri()).setAutoCancel(true).build());
         }
         sendBroadcast(new Intent(CAMBIATO).setPackage(getPackageName()));
+    }
+
+    /** A stampa appena partita legge quanto filamento serve, per avvisare se la bobina non basta. Al massimo tre tentativi. */
+    private void prevedi(Rete r, JSONObject v) {
+        String s = v.optString("gcode_state"); if (s.equals("PAUSE")) return;
+        if (!s.equals("RUNNING")) { if (!prevista.isEmpty() && !leggo) { prevista = ""; d.previsto = null; getSystemService(NotificationManager.class).cancel("filamento", 4); } return; }
+        String nome = v.optString("subtask_name"), gcode = v.optString("gcode_file"), k = nome + "|" + v.optString("task_id") + "|" + v.optString("subtask_id"); long ora = SystemClock.elapsedRealtime();
+        if (leggo || nome.isEmpty() && gcode.isEmpty()) return;
+        if (!k.equals(prevista)) { prevista = k; tentativi = 0; d.previsto = null; } else if (d.previsto != null || tentativi >= 3 || ora - ultimaPrevisione < 60000) return;
+        leggo = true; tentativi++; ultimaPrevisione = ora;
+        try { previsioni.execute(() -> {
+            try {
+                JSONObject x = Slice.leggi(r, d.ipA1(), d.codice(), nome, gcode, new File(getCacheDir(), "previsione.3mf")); if (x == null) return;
+                d.previsto = x; String scarsa = d.scarsa();
+                if (scarsa != null) getSystemService(NotificationManager.class).notify("filamento", 4, new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica).setContentTitle(Monitor.INSUFFICIENTE).setContentText(scarsa).setStyle(new Notification.BigTextStyle().bigText(scarsa)).setContentIntent(apri()).setAutoCancel(true).build());
+                cambiato();
+            } catch (Exception e) { android.util.Log.i("Magazzino", "previsione: " + e); } finally { leggo = false; }
+        }); } catch (RejectedExecutionException e) { leggo = false; }
     }
 
     private void consegna(boolean subito) {
@@ -226,8 +246,8 @@ public class Servizio extends Service {
                     // Meglio aspettare i grammi: forse il telefono li sta ancora leggendo.
                     long eta = System.currentTimeMillis() - Instant.parse(e.optString("fine")).toEpochMilli();
                     if (!Monitor.alSicuro(e) && (!e.optBoolean("tentato") && eta < 120000 || d.okA1 && e.optInt("letture") < Monitor.PROVE && eta < 10 * 60000L)) continue;
-                    try { r.http("POST", host, porta, "/stampa", d.mac("token"), e.toString()); d.mostra(e, "Consegnata al Mac"); f.delete(); }
-                    catch (Rete.Rifiutata x) { if (x.codice != 400) throw x; d.mostra(e, "Rifiutata dal Mac"); f.renameTo(new File(f.getPath() + ".rifiutata")); }
+                    try { r.http("POST", host, porta, "/stampa", d.mac("token"), e.toString()); d.mostra(e, Dati.CONSEGNATA); f.delete(); }
+                    catch (Rete.Rifiutata x) { if (x.codice != 400) throw x; d.mostra(e, "Rifiutata dal dispositivo"); f.renameTo(new File(f.getPath() + ".rifiutata")); }
                 }
                 d.filamenti(s.optJSONArray("filamenti")); d.magazzino(s.optJSONArray("magazzino"));
                 JSONObject ris = d.risposte();
@@ -261,6 +281,11 @@ public class Servizio extends Service {
         d.okMac = false; mac("Non raggiungibile: consegno appena si sveglia");
     }
 
+    /** All'inizio di una stampa accende lo schermo; poi lo tiene acceso la schermata. Funziona se l'app era l'ultima aperta. */
+    @SuppressWarnings("deprecation") private void accendi() {
+        PowerManager pm = getSystemService(PowerManager.class); if (!d.schermo() || SystemClock.elapsedRealtime() - d.ultimaAttiva < 60000 || pm.isInteractive()) return;
+        d.accesoDaSolo = true; pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "magazzino:schermo").acquire(10000);
+    }
     private void cambiato() { sendBroadcast(new Intent(CAMBIATO).setPackage(getPackageName())); }
     /** Aggiorna il cruscotto e avvisa una volta sola quando la stampante si puo' spegnere. */
     private void monitora() {

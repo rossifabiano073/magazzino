@@ -9,6 +9,7 @@ import org.json.*;
 
 /** Impostazioni, coda delle stampe da consegnare e ultime stampe. Tutto resta nell'area privata dell'app. */
 final class Dati {
+    static final String CONSEGNATA = "Consegnata al dispositivo";
     private static Dati uno;
     static synchronized Dati di(Context c) { if (uno == null) uno = new Dati(c.getApplicationContext()); return uno; }
 
@@ -44,8 +45,18 @@ final class Dati {
     String a1(String k) { JSONObject c = conf; return c == null ? "" : c.optJSONObject("stampante").optString(k); }
     String mac(String k) { JSONObject c = conf; return c == null ? "" : c.optJSONObject("mac").optString(k); }
     int porta() { JSONObject c = conf; return c == null ? 3480 : c.optJSONObject("mac").optInt("porta", 3480); }
-    boolean schermoAcceso() { return p.getBoolean("schermo", false); }
-    void schermoAcceso(boolean v) { p.edit().putBoolean("schermo", v).commit(); }
+    /** Schermo acceso da solo durante la stampa: attivo se non lo si spegne. */
+    boolean schermo() { return p.getBoolean("schermoStampa", true); }
+    void schermo(boolean v) { p.edit().putBoolean("schermoStampa", v).commit(); }
+    boolean vistaMostrata() { return p.getBoolean("vista", false); }
+    void vistaMostrata(boolean v) { p.edit().putBoolean("vista", v).commit(); }
+    private static final long MEZZORA = 30 * 60000L;
+    /** Ultimo momento (orologio di sistema) in cui la stampante stava stampando. */
+    volatile long ultimaAttiva = -MEZZORA;
+    /** Lo schermo si e' acceso da solo: si apre la vista grande. */
+    volatile boolean accesoDaSolo;
+    /** Durante la stampa, e dopo la fine finche' la stampante e' accesa, al massimo per mezz'ora: serve a leggere "puoi spegnere". */
+    boolean tieniAcceso() { return schermo() && android.os.SystemClock.elapsedRealtime() - ultimaAttiva < MEZZORA && monitor().stato != Monitor.Stato.FERMO; }
     String ipA1() { return p.getString("ipA1", a1("ip")); }
     String ipMac() { return p.getString("ipMac", mac("ip")); }
     String codice() { return p.getString("codice", ""); }
@@ -54,7 +65,10 @@ final class Dati {
     JSONArray magazzino() { try { return new JSONArray(p.getString("magazzino", "[]")); } catch (JSONException e) { return new JSONArray(); } }
     long magazzinoOra() { return p.getLong("magazzinoOra", 0); }
 
-    Monitor monitor() { return Monitor.valuta(vivo, okA1, memoria(), ultime()); }
+    /** Filamento previsto dal file della stampa in corso, null se non ancora letto. */
+    volatile JSONObject previsto;
+    String scarsa() { return Monitor.scarsa(previsto, magazzino(), this::nome); }
+    Monitor monitor() { return Monitor.valuta(vivo, okA1, memoria(), ultime()).conFilamento(scarsa()); }
 
     void salva(String ipA1, String ipMac, String codice) {
         SharedPreferences.Editor e = p.edit().putString("ipA1", ipA1).putString("ipMac", ipMac);
@@ -127,7 +141,7 @@ final class Dati {
     synchronized List<JSONObject> senzaEsito() {
         List<JSONObject> l = new ArrayList<>(); JSONArray v = ultime();
         for (int i = 0; i < v.length(); i++) { JSONObject e = v.optJSONObject(i);
-            if (e.optString("consegna").equals("Consegnata al Mac") && !e.has("esito") && System.currentTimeMillis() - java.time.Instant.parse(e.optString("fine")).toEpochMilli() < 7 * 86400000L) l.add(e); }
+            if ((e.optString("consegna").equals(CONSEGNATA) || e.optString("consegna").equals("Consegnata al Mac")) && !e.has("esito") && System.currentTimeMillis() - java.time.Instant.parse(e.optString("fine")).toEpochMilli() < 7 * 86400000L) l.add(e); }
         return l;
     }
 
@@ -140,11 +154,16 @@ final class Dati {
         p.edit().putString("ultime", n.toString()).commit();
     }
 
+    /** Solo il totale, per il cruscotto. */
+    String totale(JSONObject e) {
+        JSONObject s = e.optJSONObject("slice"); JSONArray f = s == null ? null : s.optJSONArray("filamenti"); if (f == null || e.optString("stato").equals("incerta")) return grammi(e);
+        double g = 0; for (int i = 0; i < f.length(); i++) g += f.optJSONObject(i).optDouble("g", 0); return String.format(Locale.ITALY, "%.2f g", g * e.optInt("percento") / 100.0) + (e.optInt("percento") < 100 ? " (interrotta al " + e.optInt("percento") + "%)" : "");
+    }
     String grammi(JSONObject e) {
         boolean incerta = e.optString("stato").equals("incerta");
         JSONObject s = e.optJSONObject("slice"); JSONObject x0 = e.optJSONObject("esito");
         if (s == null && x0 != null && x0.optString("stato").equals("non_scalata")) return "Grammi non disponibili";
-        if (s == null) return incerta ? "Fine non vista, da verificare" : "Grammi letti dal Mac";
+        if (s == null) return incerta ? "Fine non vista, da verificare" : "Grammi letti dal dispositivo";
         JSONArray f = s.optJSONArray("filamenti"); StringBuilder b = new StringBuilder(); double q = incerta ? 1 : e.optInt("percento") / 100.0;
         for (int i = 0; f != null && i < f.length(); i++) { JSONObject x = f.optJSONObject(i); if (i > 0) b.append(" + "); b.append(String.format(Locale.ITALY, "%.2f g · %s", x.optDouble("g") * q, nome(x))); }
         if (incerta) return b + " previsti, vista fino al " + e.optInt("percento") + "%";
