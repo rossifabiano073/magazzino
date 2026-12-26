@@ -18,6 +18,7 @@ App Android per tenere un vecchio telefono accanto a una stampante 3D Bambu Lab 
 - **Correggere i grammi**: tocca una bobina, nella prima pagina o in Magazzino, e scrivi quanti grammi restano, o quanto pesa sulla bilancia con la bobina. Prima di salvare vedi il cambio, e hai 10 secondi per annullare. Risulta salvata solo quando il dispositivo lo conferma; se intanto il peso è cambiato, chiede di nuovo.
 - **Fine stampa**: "Salvata, puoi spegnere la stampante" compare a tutto schermo finché non lo tocchi. Se la stampa si è interrotta lo schermo è diverso e dice a che punto; se la fine non si è vista dice di controllare il pezzo. Sulla prima pagina "Interrotta" resta ancora 5 minuti da quando si può spegnere, poi si trova nello Storico.
 - **Vaso in stampa**: nella vista da lontano un vaso cresce con la percentuale vera della stampa e cambia colore dove il file prevede il cambio bobina. Sotto c'è lo strato, per esempio "Strato 148 di 235".
+- **Aggiungere bobine**: da Magazzino, con la fotocamera. Il codice di una scatola si abbina una volta sola al suo filamento, poi basta inquadrarlo; l'etichetta di 3DPrintForge apre la bobina già registrata. Senza codice si sceglie dall'elenco. Le immagini restano sul telefono.
 - **Magazzino**: filtri per bobine aperte, quasi finite e materiale. Le bobine uguali stanno in una riga sola con il totale, che si apre a tendina.
 - **Aggiornamenti**: quando esce una versione nuova, e non si sta stampando, un avviso a tutto schermo con il tasto Aggiorna. Con Più tardi torna dopo un giorno.
 - **Salvaschermo**: quando non si stampa, dopo un minuto senza tocchi, un vaso si stampa da solo strato dopo strato, con i colori delle bobine aperte e l'ora accanto. Usa poca luce, sparisce appena c'è qualcosa da dire e si spegne da Impostazioni.
@@ -46,6 +47,7 @@ Per funzionare serve la parte sul dispositivo (3DPrintForge e gli script che ric
 - L'app pubblicata non contiene password, chiavi o indirizzi. I dati di collegamento arrivano con l'abbinamento e restano sul telefono.
 - Il codice di abbinamento vale 10 minuti e per un solo telefono, e non viaggia in rete.
 - Il codice del bot Telegram resta solo sul telefono. Il bot risponde a una sola chat, abbinata con un numero a tempo, e invia solo nome e stato della stampa, grammi e bobine.
+- La fotocamera si accende solo in "Aggiungi bobina" e si spegne quando la chiudi. Nessuna immagine viene salvata o inviata.
 - L'app accetta solo i certificati già noti del dispositivo e della stampante.
 
 ## Compilare
@@ -55,5 +57,7 @@ Servono l'SDK Android (piattaforma 36, build-tools 36.0.0) e Java 21. Non serve 
     ./compila.sh Magazzino.apk
 
 La prima compilazione crea una firma nuova (`firma.jks`, `firma.pass`). Conservala: serve per aggiornare l'app. Le prove si lanciano con `prove/esegui.sh json.jar`.
+
+I codici si leggono con [ZXing](https://github.com/zxing/zxing) core 3.5.3 (`lib/core-3.5.3.jar`), licenza Apache 2.0: il testo è in `lib/LICENZA-ZXING.txt`.
 
 Progetto personale, non collegato a Bambu Lab.

@@ -89,7 +89,7 @@ final class Dati {
     String racconta(JSONObject v, long ora) { return Scheda.inCorso(v, ora, Quadro.daFare(previsto, v.optInt("mc_percent")).replace("tocca Riprendi.", "tocca Riprendi sul telefono vicino alla stampante."), pausa().optLong("da"), scarsa(), java.time.ZoneId.systemDefault()); }
     /** Bobine del magazzino con l'ora dell'ultima lettura: restano visibili anche a Mac spento. */
     /** Correzione dei grammi in corso o appena finita, null se non c'e'. Resta in memoria: finche' il dispositivo non risponde non e' salvata. */
-    volatile Correzione correzione; volatile boolean correzioni; // correzioni: il dispositivo sa farle
+    volatile Correzione correzione; volatile boolean correzioni, aggiunte; final Queue<Chiamata> chiamate = new java.util.concurrent.ConcurrentLinkedQueue<>(); // aggiunte e correzioni: il dispositivo sa farle
     /** Peso corretto a mano: l'elenco si aggiorna senza l'avviso "quasi finita", che serve a chi non lo sa gia'. */
     void corretta(String id, double grammi) {
         JSONArray b = magazzino(); try { for (int i = 0; i < b.length(); i++) if (b.getJSONObject(i).optString("id").equals(id)) b.getJSONObject(i).put("resto", grammi); } catch (JSONException e) { return; } p.edit().putString("magazzino", b.toString()).commit();

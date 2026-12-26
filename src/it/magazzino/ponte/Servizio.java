@@ -110,6 +110,7 @@ public class Servizio extends Service {
         if (i != null && "telegram".equals(i.getAction())) { svegliaTelegram(); avvisaDomande(); consegna(true); return START_STICKY; }
         if (i != null && "risposta".equals(i.getAction())) { avvisaDomande(); try { comandi.schedule(() -> { svegliaTelegram(); avvisaDomande(); consegna(true); }, Domande.RIPENSAMENTO + 300, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } return START_STICKY; } // prima si puo' annullare
         if (i != null && "correggi".equals(i.getAction())) { Correzione c = d.correzione; if (c != null) try { comandi.schedule(() -> { try { posta.execute(() -> correggi(c)); } catch (RejectedExecutionException ignored) { } }, Math.max(0, c.dopo - System.currentTimeMillis()), TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } return START_STICKY; }
+        if (i != null && "chiama".equals(i.getAction())) { try { posta.execute(this::chiamate); } catch (RejectedExecutionException ignored) { } return START_STICKY; }
         if (i != null && "prova".equals(i.getAction())) { new Thread(this::provaTelegram, "prova-telegram").start(); return START_STICKY; }
         if (i != null && "abbina".equals(i.getAction())) { String c = i.getStringExtra("codice"); if (c != null) posta.execute(() -> abbina(c)); return START_STICKY; }
         if (i != null && "aggiorna".equals(i.getAction())) { d.aggiorno = true; cambiato(); posta.execute(() -> aggiorna(true)); return START_STICKY; }
@@ -358,10 +359,17 @@ public class Servizio extends Service {
         try { posta.execute(this::spedisci); } catch (RejectedExecutionException ignored) { }
     }
 
+    private String chiedi(String metodo, String indirizzo, String corpo) throws IOException {
+        if (assente()) throw new IOException("senza rete"); IOException no = null;
+        for (String host : new LinkedHashSet<>(Arrays.asList(d.ipMac(), d.mac("host")))) if (!host.isEmpty()) try { return rete(d.mac("impronta")).http(metodo, host, d.porta(), indirizzo, d.mac("token"), corpo); } catch (Rete.Rifiutata e) { throw e; } catch (IOException e) { no = e; } catch (Exception e) { no = new IOException(e); }
+        throw no == null ? new IOException("senza indirizzo") : no;
+    }
+    private void chiamate() { Chiamata c; while ((c = d.chiamate.poll()) != null) { try { c.esegui(this::chiedi, 1500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; } if (c.indirizzo.equals("/aggiungi")) consegna(true); } }
+
     /** Nello stesso filo della posta: l'elenco delle bobine non si rilegge a meta' di una correzione. */
     private void correggi(Correzione c) {
         if (d.correzione != c || !c.prendi()) return; cambiato();
-        try { c.manda(x -> { if (assente()) throw new IOException("senza rete"); IOException no = null; for (String host : new LinkedHashSet<>(Arrays.asList(d.ipMac(), d.mac("host")))) if (!host.isEmpty()) try { return new JSONObject(rete(d.mac("impronta")).http("POST", host, d.porta(), "/correggi", d.mac("token"), x.toString())); } catch (Rete.Rifiutata e) { throw e; } catch (IOException e) { no = e; } catch (Exception e) { no = new IOException(e); } throw no == null ? new IOException("senza indirizzo") : no; }, 2000); }
+        try { c.manda(x -> new JSONObject(chiedi("POST", "/correggi", x.toString())), 2000); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         if (c.stato() == Correzione.Stato.SALVATA || c.stato() == Correzione.Stato.CAMBIATA) d.corretta(c.bobina, c.ora()); cambiato(); consegna(true);
     }
@@ -383,7 +391,7 @@ public class Servizio extends Service {
                     try { r.http("POST", host, porta, "/stampa", d.mac("token"), e.toString()); d.mostra(e, Dati.CONSEGNATA); f.delete(); }
                     catch (Rete.Rifiutata x) { if (x.codice != 400) throw x; d.mostra(e, "Rifiutata dal dispositivo"); f.renameTo(new File(f.getPath() + ".rifiutata")); }
                 }
-                d.filamenti(s.optJSONArray("filamenti")); d.correzioni = s.optBoolean("correzioni"); d.magazzino(s.optJSONArray("magazzino"));
+                d.filamenti(s.optJSONArray("filamenti")); d.correzioni = s.optBoolean("correzioni"); d.aggiunte = s.optBoolean("aggiunte"); d.magazzino(s.optJSONArray("magazzino"));
                 d.registro.dalDispositivo(s.optJSONArray("domande")); List<JSONObject> ris = d.registro.daConsegnare();
                 for (JSONObject x : ris) {
                     try { r.http("POST", host, porta, "/risposta", d.mac("token"), new JSONObject().put("id", x.getString("mac")).put("bobine", x.getJSONArray("risposta")).toString()); }
