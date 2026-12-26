@@ -55,4 +55,10 @@ final class Casa {
     static boolean doppia(JSONObject x, List<JSONObject> l) { for (JSONObject y : l) if (y != x && y.optString("nome").equals(x.optString("nome")) && y.optString("colore").equalsIgnoreCase(x.optString("colore"))) return true; return false; }
     /** Se di bobine da mostrare non ce ne sono, perche'. */
     static String nessuna(JSONArray magazzino, boolean dispositivo) { return magazzino.length() > 0 ? "Nessuna bobina aperta" : dispositivo ? "Nessuna bobina in magazzino" : "Le bobine compaiono appena il dispositivo è raggiungibile"; }
+
+    /** Luce dello schermo a riposo, da 0 a 1. Col vaso nessuno lo sta usando: quasi al minimo. La prima pagina invece puo' avere qualcosa da dire e resta leggibile.
+     *  Mai piu' di meta' di quella scelta sul telefono; se il telefono la conta su una scala che non dichiara (MIUI), non se ne tiene conto. */
+    static float luce(boolean vaso, boolean notte, int scelta, int massimo) {
+        float tetto = vaso ? notte ? .01f : .04f : notte ? .05f : .25f, meta = scelta > 0 && scelta <= massimo ? scelta / (2f * massimo) : 1; return Math.max(vaso ? .01f : .02f, Math.min(tetto, meta));
+    }
 }

@@ -13,6 +13,8 @@ import org.json.*;
 public class Aggiorna extends BroadcastReceiver {
     private static final long MAX = 50L << 20;
     private static final String ULTIMA = "https://api.github.com/repos/rossifabiano073/magazzino/releases/latest", FILE = "https://github.com/rossifabiano073/magazzino/releases/download/";
+    /** Sempre l'ultima versione pubblicata. */
+    static final String SCARICA = "https://github.com/rossifabiano073/magazzino/releases/latest/download/Magazzino.apk";
 
     private static void scarica(String url, OutputStream o, long max) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
@@ -23,7 +25,7 @@ public class Aggiorna extends BroadcastReceiver {
     }
     /** Cerca su GitHub una versione piu' nuova e la segna per il cruscotto. */
     static void cerca(Context c, Dati d) throws IOException, JSONException {
-        ByteArrayOutputStream b = new ByteArrayOutputStream(); scarica(ULTIMA, b, 1 << 20); d.nuova = Versione.leggi(b.toString("UTF-8"), nome(c), FILE);
+        ByteArrayOutputStream b = new ByteArrayOutputStream(); scarica(ULTIMA, b, 1 << 20); String s = b.toString("UTF-8"); d.nuova = Versione.leggi(s, nome(c), FILE); d.ultima = new JSONObject(s).optString("tag_name").replaceFirst("^v", "");
     }
     /** Da solo, senza chiedere nulla, solo dove Android lo permette e a schermata chiusa: altrove serve un tocco sul cruscotto. */
     static boolean daSolo(Context c) { return Build.VERSION.SDK_INT >= 31 && !Principale.visibile && c.getPackageManager().canRequestPackageInstalls(); }

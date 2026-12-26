@@ -24,7 +24,7 @@ final class Dati {
     volatile String causa = "";
     volatile String esitoAbbina = "", esitoProva = "";
     /** Versione piu' nuova trovata su GitHub, o null. */
-    volatile JSONObject nuova; volatile boolean aggiorno;
+    volatile JSONObject nuova; volatile boolean aggiorno; volatile String ultima = "";
     /** Comando in attesa di conferma, e motivo dell'ultimo non riuscito. */
     volatile Comandi comando; volatile String esitoComando = "";
     private final SharedPreferences p;

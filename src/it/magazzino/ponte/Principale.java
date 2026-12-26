@@ -31,7 +31,7 @@ public class Principale extends Activity {
     private EditText codice, ipA1, ipMac, codiceMac;
     private LinearLayout elenco, domande, daFare, bobine;
     private static final Map<String, String[]> scelte = new HashMap<>(); // bobine toccate ma non ancora confermate
-    private Nuova nuova; private Button aggiungi; private LinearLayout filtri; private String filtro = Scaffale.TUTTE, aperto = ""; private boolean scorri;
+    private Nuova nuova; private Button aggiungi, scarica; private TextView notaScarica; private String erroreScarica = ""; private LinearLayout filtri; private String filtro = Scaffale.TUTTE, aperto = ""; private boolean scorri;
     private int sospeseMostrate; private String aperteMostrate = "", domandeMostrate = "", bobineMostrate = "", stampeMostrate = "";
     private Lontano lontano; private Vaso vaso;
     private LinearLayout popup; private TextView popupNome, statoTelegram; private LinearLayout sceltaAvvisi; private EditText codiceBot; private Button collegaTelegram, scollegaTelegram, provaTelegram; private TextView esitoProva; private boolean mangia;
@@ -59,7 +59,8 @@ public class Principale extends Activity {
         r.setOnApplyWindowInsetsListener((v, w) -> {
             if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets i = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(i.left, i.top, i.right, i.bottom); }
             else { DisplayCutout t = w.getDisplayCutout(); v.setPadding(Math.max(w.getSystemWindowInsetLeft(), t == null ? 0 : t.getSafeInsetLeft()), Math.max(w.getSystemWindowInsetTop(), t == null ? 0 : t.getSafeInsetTop()), Math.max(w.getSystemWindowInsetRight(), t == null ? 0 : t.getSafeInsetRight()), Math.max(w.getSystemWindowInsetBottom(), t == null ? 0 : t.getSafeInsetBottom())); }
-            for (View x : new View[]{lontano, grande, vaso}) x.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), v.getPaddingBottom()); // il nero arriva ai bordi, le scritte restano fuori dalla fotocamera
+            boolean tasti = Build.VERSION.SDK_INT >= 30 ? w.isVisible(WindowInsets.Type.ime()) : w.getSystemWindowInsetBottom() > 120 * px; v.post(() -> nuova.tastiera(tasti));
+            for (View x : new View[]{lontano, grande, vaso, nuova}) x.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), v.getPaddingBottom()); // il nero arriva ai bordi, le scritte restano fuori dalla fotocamera
             return w;
         });
         menu = new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL); menu.setGravity(Gravity.CENTER_VERTICAL); menu.setPadding(8 * px, 8 * px, 0, 8 * px); r.addView(menu, new LinearLayout.LayoutParams(80 * px, -1));
@@ -115,7 +116,8 @@ public class Principale extends Activity {
     private void sposta() {
         vaso();
         int[] p = riposo ? Lontano.posto() : new int[2]; for (View v : new View[]{menu, pagine[CRUSCOTTO], novitaDentro}) { v.setTranslationX(p[0] * px); v.setTranslationY(p[1] * px); }
-        float l = Lontano.luce(); if (riposo && popup.getVisibility() != View.VISIBLE) { float ora = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255f; l = Math.max(.02f, Math.min(l < 0 ? .25f : l, ora / 2)); } if (vaso.getVisibility() == View.VISIBLE) l = Math.min(l, Quadro.notte(LocalTime.now()) ? .02f : .1f); luce(riposo ? l : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+        if (!riposo) luce(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); else if (popup.getVisibility() == View.VISIBLE) luce(Lontano.luce());
+        else { int m = getResources().getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android"); luce(Casa.luce(vaso.getVisibility() == View.VISIBLE, Quadro.notte(LocalTime.now()), Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 0), m == 0 ? 255 : getResources().getInteger(m))); }
     }
     /** Quando una stampa comincia o finisce mentre nessuno tocca, la vista a riposo cambia con lei. La vista grande resta finche' si puo' spegnere. */
     private void distanza() {
@@ -182,7 +184,7 @@ public class Principale extends Activity {
         lontano.setVisibility(View.GONE); luce(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); vai(pagina == MAGAZZINO && !d.registro.aperte().isEmpty() ? MAGAZZINO : CRUSCOTTO); conta(); } // una scelta di bobine a meta' resta dov'era
     private void luce(float l) { WindowManager.LayoutParams p = getWindow().getAttributes(); if (p.screenBrightness != l) { p.screenBrightness = l; getWindow().setAttributes(p); } }
     /** L'app occupa tutto lo schermo: le barre di Android tornano per un momento trascinando dal bordo. Vale anche per le finestre di scelta, che altrimenti le farebbero ricomparire. */
-    @SuppressWarnings("deprecation") private static void barre(Window f) {
+    @SuppressWarnings("deprecation") static void barre(Window f) {
         if (Build.VERSION.SDK_INT >= 30) { f.getDecorView(); WindowInsetsController c = f.getInsetsController(); if (c == null) return; c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(WindowInsets.Type.systemBars()); }
         else f.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
@@ -399,7 +401,8 @@ public class Principale extends Activity {
         ipA1 = campo(c, "Indirizzo IP della stampante", d.ipA1(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         ipMac = campo(c, "Indirizzo IP del dispositivo", d.ipMac(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         b = bottone("Salva indirizzi", false); b.setOnClickListener(v -> indirizzi()); contorno(b); c.addView(b);
-        versione = scritta("", 14, tenue, false); versione.setPadding(0, 16 * px, 0, 16 * px); t.addView(versione); return r;
+        c = scheda(t); c.addView(scritta("Versione", 18, testo, true)); versione = scritta("", 16, testo, false); c.addView(versione); scarica = bottone("Scarica l'ultima versione", false); contorno(scarica); scarica.setOnClickListener(v -> scarica()); c.addView(scarica);
+        notaScarica = scritta("", 14, tenue, false); notaScarica.setPadding(0, 8 * px, 0, 0); notaScarica.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(notaScarica); return r;
     }
 
     private void abbina() {
@@ -441,6 +444,12 @@ public class Principale extends Activity {
 
     // ---- Aggiornamento
 
+    /** Il file dell'ultima versione, senza aspettare il controllo dell'app. Ci pensa il browser. */
+    private void scarica() {
+        android.net.ConnectivityManager c = getSystemService(android.net.ConnectivityManager.class); android.net.NetworkCapabilities n = c.getNetworkCapabilities(c.getActiveNetwork()); erroreScarica = "";
+        if (n == null || !n.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) erroreScarica = "Il telefono non è su Internet. Collegalo e riprova.";
+        else try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Aggiorna.SCARICA)).addCategory(Intent.CATEGORY_BROWSABLE)); } catch (ActivityNotFoundException | SecurityException e) { erroreScarica = "Su questo telefono non c'è un browser per scaricarla."; } mostra();
+    }
     private void aggiorna() {
         if (!getPackageManager().canRequestPackageInstalls()) { Toast.makeText(this, "Consenti l'installazione, poi torna qui", Toast.LENGTH_LONG).show(); startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); return; }
         d.esitoAggiornamento(""); Servizio.avvia(this, "aggiorna");
@@ -455,7 +464,8 @@ public class Principale extends Activity {
         mostraPopup();
         vistaGrande.setVisibility(d.vistaStampa() ? View.VISIBLE : View.GONE); batteria.setVisibility(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);
         aggiorna.setVisibility(getPackageManager().canRequestPackageInstalls() ? View.GONE : View.VISIBLE);
-        versione.setText("Versione " + Aggiorna.nome(this) + (d.esitoAggiornamento().isEmpty() ? "" : "\n" + d.esitoAggiornamento()));
+        boolean occupata = d.stampaInCorso() || d.vistaStampa(); scarica.setEnabled(!occupata); scarica.setAlpha(occupata ? .5f : 1); scrivi(notaScarica, occupata ? "Durante una stampa non si scarica: installare chiuderebbe l'app." : erroreScarica.isEmpty() ? "Apre il browser. A file scaricato, toccalo per installarlo." : erroreScarica);
+        versione.setText("Installata: " + Aggiorna.nome(this) + "\nUltima disponibile: " + (d.ultima.isEmpty() ? "non ancora controllata" : d.ultima.equals(Aggiorna.nome(this)) ? d.ultima + ", è la tua" : d.ultima) + (d.esitoAggiornamento().isEmpty() ? "" : "\n" + d.esitoAggiornamento()));
         JSONObject n = d.nuova; String es = d.esitoAggiornamento(); nuovaScheda.setVisibility(n != null && !d.stampaInCorso() ? View.VISIBLE : View.GONE);
         if (n != null) { scrivi(nuovaTesto, "Versione " + n.optString("nome") + (d.aggiorno ? ": la scarico…" : " pronta") + (d.aggiorno ? "" : es.isEmpty() ? "\nL'app si chiude per qualche secondo" : "\n" + es)); installa.setEnabled(!d.aggiorno); installa.setAlpha(d.aggiorno ? .5f : 1); }
         mostraNovita(); distanza(); schermo(); stampa(); mostraComandi(); corretta(); domande(); bobine(); mostraFoglio(); storia(); vista(false);
