@@ -18,7 +18,11 @@ final class Dati {
     private final File memoria, collegamento;
     /** Ultimo stato ricevuto dalla A1, per il cruscotto. */
     volatile JSONObject vivo = new JSONObject();
-    volatile String esitoAbbina = "";
+    /** Ultimo stato visto mentre stampava, con l'ora: resta in grigio se il collegamento cade. */
+    volatile JSONObject ultimoVivo; volatile long ultimoVivoOra;
+    /** Perche' la stampante non risponde, se si conosce: Monitor.CODICE, Monitor.RETE o vuoto. */
+    volatile String causa = "";
+    volatile String esitoAbbina = "", esitoProva = "";
     /** Versione piu' nuova trovata su GitHub, o null. */
     volatile JSONObject nuova; volatile boolean aggiorno;
     /** Comando in attesa di conferma, e motivo dell'ultimo non riuscito. */
@@ -76,7 +80,15 @@ final class Dati {
     volatile JSONObject previsto;
     String scarsa() { return Monitor.scarsa(previsto, magazzino(), this::nome); }
     boolean stampaInCorso() { return memoria().has("corrente") || okA1 && Tracciatore.ATTIVI.contains(vivo.optString("gcode_state")); }
-    Monitor monitor() { return Monitor.valuta(vivo, okA1, memoria(), ultime()).conFilamento(scarsa()); }
+    Monitor monitor() { JSONObject m = memoria(); return Monitor.valuta(vivo, okA1, m, ultime()).conFilamento(scarsa()).conCausa(okA1 ? "" : causa, m.has("corrente")); }
+    boolean vistaStampa() { return Quadro.inStampa(vivo, okA1, memoria().has("corrente"), ultimoVivo, ultimoVivoOra, System.currentTimeMillis()); }
+    Quadro quadro() {
+        JSONObject v = vivo, u = ultimoVivo; boolean ora = okA1 && v.has("gcode_state"); if (!ora && u != null) v = u;
+        return Quadro.fai(v, ora, ultimoVivoOra, System.currentTimeMillis(), okA1 ? "" : causa, scarsa(), Quadro.daFare(previsto, v.optInt("mc_percent")), pausa().optLong("da"), java.time.ZoneId.systemDefault());
+    }
+    /** Pausa gia' avvisata: stampa, percentuale e inizio. Si conserva, cosi' un riavvio o un ricollegamento non avvisano due volte. */
+    JSONObject pausa() { try { return new JSONObject(p.getString("pausa", "{}")); } catch (JSONException e) { return new JSONObject(); } }
+    void pausa(JSONObject x) { p.edit().putString("pausa", x.toString()).commit(); }
 
     void salva(String ipA1, String ipMac, String codice) {
         SharedPreferences.Editor e = p.edit().putString("ipA1", ipA1).putString("ipMac", ipMac);
@@ -124,7 +136,8 @@ final class Dati {
     /** Domande aperte e bobine fra cui scegliere, per la pagina Magazzino. */
     JSONObject domande() {
         JSONArray q = new JSONArray(); for (JSONObject x : registro.aperte()) { x.remove("tg"); x.remove("assente"); x.remove("mac"); x.remove("ev"); q.put(x); }
-        try { return new JSONObject().put("domande", q).put("bobine", registro.bobine()); } catch (JSONException e) { return new JSONObject(); }
+        JSONArray s = new JSONArray(); for (JSONObject x : registro.sospese()) s.put(x);
+        try { return new JSONObject().put("sospese", s).put("domande", q).put("bobine", registro.bobine()); } catch (JSONException e) { return new JSONObject(); }
     }
     boolean inAttesaDiBobine() { return !registro.aperte().isEmpty() || registro.inAttesa(); }
     /** Fa nascere le domande delle stampe gia' salvate: si puo' ripetere senza creare doppioni. */
@@ -137,7 +150,9 @@ final class Dati {
     void attendeVia(boolean v) { if (v != attendeVia()) p.edit().putBoolean("attendeVia", v).commit(); }
     /** Nome della stampa nell'avviso a schermo intero, vuoto se non c'e' nulla da mostrare. Resta finche' non lo si tocca. */
     String popup() { return p.getString("popup", ""); }
-    void popup(String nome) { if (!nome.equals(popup())) p.edit().putString("popup", nome).commit(); }
+    /** Titolo e testo se la stampa si e' interrotta, vuoto se e' riuscita. */
+    String popupInterrotta() { return p.getString("popupInterrotta", ""); }
+    void popup(String nome, String interrotta) { if (!nome.equals(popup()) || !interrotta.equals(popupInterrotta())) p.edit().putString("popup", nome).putString("popupInterrotta", interrotta).commit(); }
 
     String esitoAggiornamento() { return p.getString("esitoAgg", ""); }
     void esitoAggiornamento(String s) { p.edit().putString("esitoAgg", s).commit(); }
@@ -150,6 +165,16 @@ final class Dati {
         return l;
     }
 
+    /** Stampe chiuse da poco di cui non si conoscono i colori delle bobine: l'esito viene da una versione di prima del dispositivo. */
+    synchronized List<JSONObject> senzaColori() { List<JSONObject> l = new ArrayList<>(); JSONArray v = ultime(); for (int i = 0; i < v.length(); i++) { JSONObject x = v.optJSONObject(i).optJSONObject("esito"); if (x != null && !x.has("colori")) l.add(v.optJSONObject(i)); } return l; }
+    /** Colori per lo storico: le bobine davvero usate, nell'ordine; finche' non si sanno, quelli scritti nel file. Vuoto se non si sa nulla. */
+    List<String> colori(JSONObject e) {
+        List<String> r = new ArrayList<>(); JSONObject x = e.optJSONObject("esito"), s = e.optJSONObject("slice"); JSONArray a = x == null ? null : x.optJSONArray("colori"), b = magazzino(), f = s == null ? null : s.optJSONArray("filamenti");
+        for (int i = 0; a != null && i < a.length(); i++) r.add(a.optString(i));
+        if (r.isEmpty()) for (String id : registro.usate(e.optString("id"))) for (int i = 0; i < b.length(); i++) if (b.optJSONObject(i).optString("id").equals(id)) r.add(b.optJSONObject(i).optString("colore"));
+        for (int i = 0; f != null && r.isEmpty() && i < f.length(); i++) if (!f.optJSONObject(i).optString("colore").isEmpty()) r.add(f.optJSONObject(i).optString("colore")); return r;
+    }
+
     synchronized JSONArray ultime() { try { return new JSONArray(p.getString("ultime", "[]")); } catch (JSONException e) { return new JSONArray(); } }
     /** Aggiunge o aggiorna una stampa nell'elenco mostrato. */
     synchronized void mostra(JSONObject e, String consegna) throws JSONException {
@@ -159,19 +184,24 @@ final class Dati {
         p.edit().putString("ultime", n.toString()).commit();
     }
 
+    /** "circa 27 g", vuoto se i grammi non si conoscono. */
+    static String circa(JSONObject e) {
+        JSONObject s = e.optJSONObject("slice"); JSONArray f = s == null ? null : s.optJSONArray("filamenti"); if (f == null) return "";
+        double g = 0; for (double x : Domande.usati(s, e.optInt("percento"))) g += x; return "circa " + Domande.grammi(g);
+    }
     /** Solo il totale, per il cruscotto. */
     String totale(JSONObject e) {
         JSONObject s = e.optJSONObject("slice"); JSONArray f = s == null ? null : s.optJSONArray("filamenti"); if (f == null || e.optString("stato").equals("incerta")) return grammi(e);
-        double g = 0; for (int i = 0; i < f.length(); i++) g += f.optJSONObject(i).optDouble("g", 0); return String.format(Locale.ITALY, "%.2f g", g * e.optInt("percento") / 100.0) + (e.optInt("percento") < 100 ? " (interrotta al " + e.optInt("percento") + "%)" : "");
+        double g = 0; for (double x : Domande.usati(s, e.optInt("percento"))) g += x; return String.format(Locale.ITALY, "%.2f g", g) + (e.optInt("percento") < 100 ? " (interrotta al " + e.optInt("percento") + "%)" : "");
     }
     String grammi(JSONObject e) {
         boolean incerta = e.optString("stato").equals("incerta");
         JSONObject s = e.optJSONObject("slice"); JSONObject x0 = e.optJSONObject("esito");
         if (s == null && x0 != null && x0.optString("stato").equals("non_scalata")) return "Grammi non disponibili";
         if (s == null) return incerta ? "Fine non vista, da verificare" : "Grammi letti dal dispositivo";
-        JSONArray f = s.optJSONArray("filamenti"); StringBuilder b = new StringBuilder(); double q = incerta ? 1 : e.optInt("percento") / 100.0;
-        for (int i = 0; f != null && i < f.length(); i++) { JSONObject x = f.optJSONObject(i); if (i > 0) b.append(" + "); b.append(String.format(Locale.ITALY, "%.2f g · %s", x.optDouble("g") * q, nome(x))); }
+        JSONArray f = s.optJSONArray("filamenti"); StringBuilder b = new StringBuilder(); int q = incerta ? 100 : e.optInt("percento"); double[] g = Domande.usati(s, q);
+        for (int i = 0; f != null && i < f.length(); i++) { JSONObject x = f.optJSONObject(i); if (i > 0) b.append(" + "); b.append(String.format(Locale.ITALY, "%.2f g · %s", g[i], nome(x))); }
         if (incerta) return b + " previsti, vista fino al " + e.optInt("percento") + "%";
-        return b + (q < 1 ? " (interrotta al " + e.optInt("percento") + "%)" : "");
+        return b + (q < 100 ? " (interrotta al " + e.optInt("percento") + "%)" : "");
     }
 }

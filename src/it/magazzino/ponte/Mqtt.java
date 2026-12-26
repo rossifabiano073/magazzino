@@ -7,7 +7,7 @@ import javax.net.ssl.SSLSocket;
 
 /** Client MQTT 3.1.1 minimo: ascolta i messaggi della stampante, chiede lo stato completo e manda i comandi toccati nell'app. */
 final class Mqtt implements Closeable {
-    private static final int MAX = 4 << 20;
+    private static final int MAX = 4 << 20, SILENZIO = 15000, RISPOSTA = 10000; // spegnendola la stampante non saluta: se ne accorge solo chi chiede
     private final SSLSocket s;
     private final DataInputStream in;
     private final OutputStream out;
@@ -29,7 +29,7 @@ final class Mqtt implements Closeable {
             b.reset(); d.writeShort(1); d.writeUTF("device/" + seriale + "/report"); d.writeByte(0);
             invia(0x82, b.toByteArray());
             manda("{\"pushing\":{\"sequence_id\":\"0\",\"command\":\"pushall\"}}");
-            s.setSoTimeout(60000);
+            s.setSoTimeout(SILENZIO);
         } catch (IOException e) { s.close(); throw e; }
     }
 
@@ -40,7 +40,7 @@ final class Mqtt implements Closeable {
 
     static final class CodiceErrato extends IOException { CodiceErrato() { super("codice di accesso errato"); } }
 
-    /** Prossimo messaggio, oppure null se per 60 secondi c'e' silenzio ma la stampante risponde ancora. */
+    /** Prossimo messaggio, oppure null se c'e' silenzio ma la stampante risponde ancora. Se non risponde piu' il collegamento e' caduto. */
     byte[] leggi() throws IOException {
         boolean chiesto = false;
         while (true) {
@@ -48,9 +48,9 @@ final class Mqtt implements Closeable {
             try { t = in.readUnsignedByte(); }
             catch (SocketTimeoutException e) {
                 if (chiesto) throw new IOException("la stampante non risponde");
-                invia(0xC0, new byte[0]); chiesto = true; continue;
+                invia(0xC0, new byte[0]); chiesto = true; s.setSoTimeout(RISPOSTA); continue;
             }
-            byte[] c = corpo();
+            byte[] c = corpo(); if (chiesto) { chiesto = false; s.setSoTimeout(SILENZIO); }
             if (t >> 4 == 13) return null;
             if (t >> 4 != 3 || c.length < 2) continue;
             int n = 2 + ((c[0] & 255) << 8 | c[1] & 255) + ((t & 6) != 0 ? 2 : 0);

@@ -9,8 +9,16 @@ final class Monitor {
     static final int PROVE = 10;     // letture dei grammi prima di lasciar fare al Mac
 
     enum Stato { FERMO, STAMPA, ATTESA, ATTENZIONE, OK }
-    final Stato stato; final String titolo, testo;
-    private Monitor(Stato s, String t, String x) { stato = s; titolo = t; testo = x; }
+    final Stato stato; final String titolo, testo; final boolean interrotta; // l'ultima stampa non e' arrivata in fondo
+    private Monitor(Stato s, String t, String x) { this(s, t, x, false); }
+    private Monitor(Stato s, String t, String x, boolean i) { stato = s; titolo = t; testo = x; interrotta = i; }
+
+    static final String CODICE = "La stampante non accetta il codice", RETE = "Telefono senza rete";
+    /** Se la stampante non risponde per un motivo che si conosce, il titolo dice quello e non da' la colpa alla stampante. */
+    Monitor conCausa(String causa, boolean inCorso) {
+        if (causa.isEmpty()) return this; String x = causa.equals(CODICE) ? "Leggilo sulla stampante, in Impostazioni, LAN Only Mode, Access Code, poi riscrivilo qui." : "Accendi l'hotspot di questo telefono o collega il Wi-Fi.";
+        return new Monitor(Stato.ATTENZIONE, causa, x + (inCorso ? " Non spegnere la stampante: la stampa può essere in corso." : ""));
+    }
 
     static final String INSUFFICIENTE = "Il filamento potrebbe non bastare";
     /** Durante la stampa la mancanza di filamento conta piu' di "Stampa in corso"; una pausa resta in primo piano. */
@@ -19,17 +27,28 @@ final class Monitor {
     /** Confronta i grammi previsti con la bobina che verra' scalata (stessa scelta di scala-grammi.mjs). null = basta, o non si puo' sapere. */
     static String scarsa(JSONObject slice, JSONArray magazzino, java.util.function.Function<JSONObject, String> nome) {
         JSONArray f = slice == null ? null : slice.optJSONArray("filamenti"); if (f == null) return null;
-        JSONObject t = slice.optJSONObject("taglio"); JSONArray pause = t == null ? null : t.optJSONArray("pause"); boolean conPausa = f.length() == 1 && pause != null && pause.length() > 0 && t.optDouble("mm", 0) > 0;
         for (int i = 0; i < f.length(); i++) {
-            JSONObject x = f.optJSONObject(i), b = null; String n = nome.apply(x); double g = x.optDouble("g", 0); if (conPausa) g *= pause.optJSONObject(0).optDouble("mm", 0) / t.optDouble("mm"); // dopo la pausa la bobina puo' cambiare
-            for (int j = 0; j < magazzino.length(); j++) {
-                JSONObject y = magazzino.optJSONObject(j); double r = y.optDouble("resto", 0); if (r <= 0 || !y.optString("nome").equals(n) || !y.optString("colore").equalsIgnoreCase(x.optString("colore"))) continue;
-                boolean iniziata = r < y.optDouble("totale", 1000), gia = b != null && b.optDouble("resto") < b.optDouble("totale", 1000);
-                if (b == null || iniziata && (!gia || r < b.optDouble("resto"))) b = y;
-            }
+            JSONObject x = f.optJSONObject(i), b; String n = nome.apply(x); double g = serve(slice, i); b = montata(x, magazzino, nome, g);
             if (b != null && b.optDouble("resto") < g) return String.format(Locale.ITALY, "Servono %.0f g di %s, sulla bobina %s ne risultano %.0f.", Math.ceil(g), n, b.optString("id"), Math.floor(b.optDouble("resto")));
         }
         return null;
+    }
+
+    /** Grammi che la bobina di partenza deve avere: tutta la stampa, o il primo tratto se c'e' una pausa, perche' dopo la bobina puo' cambiare. */
+    static double serve(JSONObject slice, int i) {
+        JSONArray f = slice.optJSONArray("filamenti"); JSONObject t = slice.optJSONObject("taglio"); JSONArray p = t == null ? null : t.optJSONArray("pause"); double g = f.optJSONObject(i).optDouble("g", 0);
+        if (f.length() != 1 || p == null || p.length() == 0 || !(t.optDouble("mm", 0) > 0)) return g;
+        try { JSONArray r = Domande.tratti(t, g, 100); if (r != null) return r.getJSONObject(0).getDouble("g"); } catch (JSONException ignored) { } return g * p.optJSONObject(0).optDouble("mm", 0) / t.optDouble("mm");
+    }
+    /** Bobina che il dispositivo scalera' per questo filamento (stessa scelta di scala-grammi.mjs): fra quelle uguali la piu' vuota gia' iniziata che basta per tutto; se nessuna basta, quella con piu' peso. */
+    static JSONObject montata(JSONObject x, JSONArray magazzino, java.util.function.Function<JSONObject, String> nome, double serve) {
+        JSONObject b = null, piena = null; String n = nome.apply(x);
+        for (int j = 0; j < magazzino.length(); j++) {
+            JSONObject y = magazzino.optJSONObject(j); double r = y.optDouble("resto", 0); if (r <= 0 || !y.optString("nome").equals(n) || !y.optString("colore").equalsIgnoreCase(x.optString("colore"))) continue;
+            if (piena == null || r > piena.optDouble("resto")) piena = y;
+            if (r < y.optDouble("totale", 1000) && r >= serve && (b == null || r < b.optDouble("resto"))) b = y;
+        }
+        return b != null ? b : piena;
     }
 
     /** I dati sono al sicuro se il telefono ha grammi e tratti, oppure se il Mac ha gia' chiuso la stampa. */
@@ -59,6 +78,7 @@ final class Monitor {
         double t = vivo.optDouble("nozzle_temper", Double.NaN);
         boolean freddo = t < FREDDO && vivo.optDouble("nozzle_target_temper", 0) < FREDDO;
         if (e == null) return new Monitor(Stato.FERMO, "Stampante pronta", "Nessuna stampa da salvare.");
+        if (e.optString("stato").equals("failed")) return new Monitor(freddo ? Stato.OK : Stato.ATTESA, "Interrotta al " + e.optInt("percento") + "%", freddo ? "Grammi salvati. Puoi spegnere la stampante." : "Grammi salvati. Aspetta a spegnere: l'ugello è ancora caldo.", true);
         if (!freddo) return new Monitor(Stato.ATTESA, "Salvata, aspetta il raffreddamento", Double.isNaN(t) ? "Attendo la temperatura dell'ugello." : String.format(Locale.ITALY, "Ugello a %.0f °C: si può spegnere sotto i %.0f °C.", t, FREDDO));
         return new Monitor(Stato.OK, "Salvata, puoi spegnere la stampante", "Grammi conservati e ugello freddo.");
     }

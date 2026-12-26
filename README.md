@@ -8,13 +8,15 @@ App Android per tenere un vecchio telefono accanto a una stampante 3D Bambu Lab 
 
 ## Che cosa fa
 
-- **Stampa**: avanzamento, ora di fine, strato e temperature. Dice "Salvata, puoi spegnere la stampante" solo quando la stampa è finita, i grammi sono salvati e l'ugello è sotto i 50 °C.
-- **Da lontano**: durante la stampa lo schermo si accende da solo e, dopo un minuto senza tocchi, mostra a tutto schermo stato, percentuale e ora di fine, con scritte grandi. Un tocco riporta al cruscotto. Di notte abbassa la luce.
+- **Durante la stampa**: fondo nero e tempo che manca in grande, con percentuale, ora di fine, strato, temperature e bobina in uso. Compare da sola quando la stampa comincia; a stampante ferma torna il cruscotto generale. Se il collegamento cade restano gli ultimi dati, in grigio e con l'ora.
+- **Pausa**: in grande c'è lo stato, con che cosa fare. Arriva una notifica con suono e, se lo colleghi, un messaggio Telegram. Di notte, dalle 22 alle 7, solo Telegram. Avvisa anche se la stampa si interrompe.
+- **Fine**: dice "Salvata, puoi spegnere la stampante" solo quando i grammi sono salvati e l'ugello è sotto i 50 °C.
+- **Da lontano**: durante la stampa lo schermo si accende da solo e, dopo un minuto senza tocchi, mostra solo tempo o stato, ancora più grandi. Un tocco riporta ai comandi. Di notte abbassa la luce.
 - **Filamento**: a inizio stampa avvisa se la bobina potrebbe non bastare.
-- **Magazzino**: tutte le bobine con i grammi rimasti, prima quelle quasi finite. Dopo una stampa con cambio bobina chiede quali hai usato: le scegli da una griglia di bobine disegnate con il loro colore e quanto resta.
-- **Fine stampa**: "Salvata, puoi spegnere la stampante" compare a tutto schermo finché non lo tocchi.
-- **Telegram, se vuoi**: la domanda sulle bobine arriva anche in una chat, con i pulsanti per rispondere. Vale la prima risposta, dal telefono o da Telegram. Senza internet il messaggio parte quando torna la linea.
-- **Storico**: le ultime stampe e il loro esito.
+- **Magazzino**: tutte le bobine con i grammi rimasti, prima quelle quasi finite. Dopo una stampa con cambio bobina chiede quali hai usato: le scegli da una griglia di bobine disegnate con il loro colore e quanto resta. Avvisa se i grammi non bastano, e per 10 secondi puoi annullare. Dopo una stampa interrotta chiede se togliere i grammi usati: finché non rispondi non toglie nulla.
+- **Fine stampa**: "Salvata, puoi spegnere la stampante" compare a tutto schermo finché non lo tocchi. Se la stampa si è interrotta lo schermo è diverso e dice a che punto.
+- **Telegram, se vuoi**: avvisa di pause e interruzioni, e la domanda sulle bobine arriva anche in una chat, con i pulsanti per rispondere. Vale la prima risposta, dal telefono o da Telegram. Senza internet il messaggio parte quando torna la linea.
+- **Storico**: le ultime stampe, il loro esito e un pallino per ogni bobina usata.
 
 - **Comandi**: luce, velocità, pausa, riprendi e ferma. Un comando risulta riuscito solo quando la stampante lo conferma. Prima di fermare o riprendere chiede conferma.
 
@@ -36,7 +38,7 @@ Per funzionare serve la parte sul dispositivo (3DPrintForge e gli script che ric
 
 - L'app pubblicata non contiene password, chiavi o indirizzi. I dati di collegamento arrivano con l'abbinamento e restano sul telefono.
 - Il codice di abbinamento vale 10 minuti e per un solo telefono, e non viaggia in rete.
-- Il codice del bot Telegram resta solo sul telefono. Il bot risponde a una sola chat, abbinata con un numero a tempo, e invia solo nome della stampa, grammi e bobine.
+- Il codice del bot Telegram resta solo sul telefono. Il bot risponde a una sola chat, abbinata con un numero a tempo, e invia solo nome e stato della stampa, grammi e bobine.
 - L'app accetta solo i certificati già noti del dispositivo e della stampante.
 
 ## Compilare
