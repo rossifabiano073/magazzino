@@ -32,7 +32,8 @@ public class Servizio extends Service {
     private volatile Mqtt mqtt;
     private boolean chiamato;
     private String mostrato = "";
-    private long ultimaPosta, ultimaRicercaMac = -600000, ultimaLettura, ultimoSchermo;
+    private static final long ATTESA_VERSIONE = 60000;
+    private long ultimaPosta, ultimaRicercaMac = -600000, ultimaLettura, ultimoSchermo, prossimaVersione;
     private Thread filoTelegram; private final Object codaTelegram = new Object(); private boolean chiamatoTelegram;
 
     static void avvia(Context c, String azione) {
@@ -89,6 +90,7 @@ public class Servizio extends Service {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(hotspotCambiato, h, RECEIVER_EXPORTED); else registerReceiver(hotspotCambiato, h);
         filo = new Thread(this::ciclo, "stampante"); filo.start(); d.raccogli(); avvisaDomande();
         filoTelegram = new Thread(this::telegram, "telegram"); filoTelegram.start();
+        prossimaVersione = SystemClock.elapsedRealtime() + ATTESA_VERSIONE; comandi.schedule(() -> posta.execute(() -> aggiorna(false)), ATTESA_VERSIONE + 1000, TimeUnit.MILLISECONDS); // prima si sente la stampante: potrebbe essere al lavoro
     }
 
     @Override public int onStartCommand(Intent i, int f, int id) {
@@ -99,7 +101,8 @@ public class Servizio extends Service {
         if (i != null && "comando".equals(i.getAction())) { String a = i.getStringExtra("azione"), l = i.getStringExtra("lavoro"); int v = i.getIntExtra("valore", 0); if (a != null) comandi.execute(() -> comanda(a, v, l)); return START_STICKY; }
         if (i != null && "telegram".equals(i.getAction())) { svegliaTelegram(); avvisaDomande(); consegna(true); return START_STICKY; }
         if (i != null && "abbina".equals(i.getAction())) { String c = i.getStringExtra("codice"); if (c != null) posta.execute(() -> abbina(c)); return START_STICKY; }
-        sveglia.acquire(30000); sveglia(); consegna(true); avvisaDomande();
+        if (i != null && "aggiorna".equals(i.getAction())) { d.aggiorno = true; cambiato(); posta.execute(() -> aggiorna(true)); return START_STICKY; }
+        sveglia.acquire(30000); sveglia(); consegna(true); avvisaDomande(); posta.execute(() -> aggiorna(false));
         return START_STICKY;
     }
 
@@ -318,6 +321,17 @@ public class Servizio extends Service {
             catch (InterruptedException e) { Thread.currentThread().interrupt(); return; } catch (Exception e) { android.util.Log.i("Magazzino", "ricerca mac: " + e); }
         }
         d.okMac = false; mac("Non raggiungibile: consegno appena si sveglia");
+    }
+
+    /** Cerca una versione nuova ogni 6 ore. Mai durante una stampa: l'aggiornamento chiude l'app per qualche secondo. Da solo aspetta anche le consegne. */
+    private void aggiorna(boolean chiesto) {
+        try {
+            if (d.stampaInCorso()) { if (chiesto) d.esitoAggiornamento("rimandato: c'è una stampa in corso"); return; }
+            long ora = SystemClock.elapsedRealtime(); if (!chiesto && ora < prossimaVersione) return;
+            try { Aggiorna.cerca(this, d); prossimaVersione = ora + 6 * 3600000L; }
+            catch (Exception e) { prossimaVersione = ora + 30 * 60000L; android.util.Log.i("Magazzino", "versione nuova: " + e); if (chiesto) d.esitoAggiornamento("non riuscito: controlla che il telefono sia su Internet"); return; }
+            if (d.nuova != null && !d.stampaInCorso() && (chiesto || d.inCoda().isEmpty() && Aggiorna.daSolo(this))) Aggiorna.daGithub(this, d);
+        } finally { d.aggiorno = false; cambiato(); }
     }
 
     /** All'inizio di una stampa accende lo schermo; poi lo tiene acceso la schermata. Funziona se l'app era l'ultima aperta. */

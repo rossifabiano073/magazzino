@@ -19,6 +19,8 @@ final class Dati {
     /** Ultimo stato ricevuto dalla A1, per il cruscotto. */
     volatile JSONObject vivo = new JSONObject();
     volatile String esitoAbbina = "";
+    /** Versione piu' nuova trovata su GitHub, o null. */
+    volatile JSONObject nuova; volatile boolean aggiorno;
     /** Comando in attesa di conferma, e motivo dell'ultimo non riuscito. */
     volatile Comandi comando; volatile String esitoComando = "";
     private final SharedPreferences p;
@@ -73,6 +75,7 @@ final class Dati {
     /** Filamento previsto dal file della stampa in corso, null se non ancora letto. */
     volatile JSONObject previsto;
     String scarsa() { return Monitor.scarsa(previsto, magazzino(), this::nome); }
+    boolean stampaInCorso() { return memoria().has("corrente") || okA1 && Tracciatore.ATTIVI.contains(vivo.optString("gcode_state")); }
     Monitor monitor() { return Monitor.valuta(vivo, okA1, memoria(), ultime()).conFilamento(scarsa()); }
 
     void salva(String ipA1, String ipMac, String codice) {

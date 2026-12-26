@@ -25,7 +25,7 @@ public class Principale extends Activity {
     private static int pagina = CRUSCOTTO;
     private Dati d;
     private final View[] pagine = new View[4], voci = new View[4];
-    private TextView avvisoTitolo, avvisoTesto, nomeStampa, percento, resta, strato, ugello, piatto, versoUgello, versoPiatto, a1, mac, ultimaNome, ultimaTesto, scorte, daFareTesto, vuoto, contoBobine, esitoAbbina, versione;
+    private TextView avvisoTitolo, avvisoTesto, nomeStampa, percento, resta, strato, ugello, piatto, versoUgello, versoPiatto, a1, mac, ultimaNome, ultimaTesto, scorte, daFareTesto, vuoto, contoBobine, esitoAbbina, versione, nuovaTesto;
     private ProgressBar barra;
     private EditText codice, ipA1, ipMac, codiceMac;
     private LinearLayout elenco, domande, avvisoScheda, daFare, bobine;
@@ -33,7 +33,7 @@ public class Principale extends Activity {
     private String domandeMostrate = "", bobineMostrate = "", stampeMostrate = "";
     private Lontano lontano;
     private LinearLayout popup; private TextView popupNome, statoTelegram; private EditText codiceBot; private Button collegaTelegram, scollegaTelegram; private boolean mangia;
-    private Button batteria, aggiorna, scorciatoia;
+    private Button batteria, aggiorna, scorciatoia, installa; private LinearLayout nuovaScheda;
     private View comandi, luce, velocita, pausa, ferma; private TextView esitoComando; private long ignora;
     static volatile boolean visibile;
     private int px, testo, tenue, scheda, accento, avviso;
@@ -145,6 +145,7 @@ public class Principale extends Activity {
 
         daFare = scheda(t); daFare.addView(scritta("Da fare", 14, tenue, false)); daFareTesto = scritta("", 16, testo, true); daFare.addView(daFareTesto);
         scorciatoia = bottone("", true); scorciatoia.setOnClickListener(v -> vai(!d.abbinata() || d.codice().isEmpty() ? IMPOSTAZIONI : MAGAZZINO)); daFare.addView(scorciatoia);
+        nuovaScheda = scheda(t); nuovaScheda.addView(scritta("Aggiornamento", 14, tenue, false)); nuovaTesto = scritta("", 16, testo, true); nuovaScheda.addView(nuovaTesto); installa = bottone("Aggiorna", true); installa.setOnClickListener(v -> aggiorna()); nuovaScheda.addView(installa);
         c = scheda(t); c.addView(scritta("Ultima stampa", 14, tenue, false)); ultimaNome = scritta("", 16, testo, true); ultimaNome.setMaxLines(1); ultimaNome.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); c.addView(ultimaNome); ultimaTesto = scritta("", 14, testo, false); c.addView(ultimaTesto);
         c = scheda(t); c.addView(scritta("Bobine quasi finite", 14, tenue, false)); scorte = scritta("", 16, testo, true); c.addView(scorte);
         LinearLayout fissa = scheda(destra); fissa.setPadding(16 * px, 10 * px, 16 * px, 10 * px); ((LinearLayout.LayoutParams) fissa.getLayoutParams()).bottomMargin = 12 * px; a1 = collegamento(fissa, "Stampante"); mac = collegamento(fissa, "Dispositivo");
@@ -271,6 +272,11 @@ public class Principale extends Activity {
 
     // ---- Aggiornamento
 
+    private void aggiorna() {
+        if (!getPackageManager().canRequestPackageInstalls()) { Toast.makeText(this, "Consenti l'installazione, poi torna qui", Toast.LENGTH_LONG).show(); startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); return; }
+        d.esitoAggiornamento(""); Servizio.avvia(this, "aggiorna");
+    }
+
     private void mostra() {
         indirizzo(ipA1, d.ipA1()); indirizzo(ipMac, d.ipMac());
         a1.setText(d.okA1 ? "Collegata" : d.statoA1); a1.setTextColor(d.okA1 ? accento : testo); mac.setText(d.statoMac.split(":")[0]); mac.setTextColor(d.okMac ? accento : testo);
@@ -280,6 +286,8 @@ public class Principale extends Activity {
         batteria.setVisibility(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);
         aggiorna.setVisibility(getPackageManager().canRequestPackageInstalls() ? View.GONE : View.VISIBLE);
         versione.setText("Versione " + Aggiorna.nome(this) + (d.esitoAggiornamento().isEmpty() ? "" : "\nUltimo aggiornamento " + d.esitoAggiornamento()));
+        JSONObject n = d.nuova; String es = d.esitoAggiornamento(); nuovaScheda.setVisibility(n != null && !d.stampaInCorso() ? View.VISIBLE : View.GONE);
+        if (n != null) { nuovaTesto.setText("Versione " + n.optString("nome") + (d.aggiorno ? ": la scarico…" : " pronta") + (es.isEmpty() || d.aggiorno ? "" : "\nUltimo tentativo " + es)); installa.setEnabled(!d.aggiorno); installa.setAlpha(d.aggiorno ? .5f : 1); }
         schermo(); stampa(); mostraComandi(); domande(); bobine(); storia();
     }
 
