@@ -69,7 +69,7 @@ public class Aggiorna extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         android.util.Log.i("Magazzino", "aggiornamento, esito " + s + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
-        Dati.di(c).esitoAggiornamento(s == PackageInstaller.STATUS_SUCCESS ? "" : s == PackageInstaller.STATUS_PENDING_USER_ACTION ? "Aggiornamento in attesa della tua conferma." : RIPROVA);
+        Dati.di(c).esitoAggiornamento(s == PackageInstaller.STATUS_SUCCESS ? "" : s == PackageInstaller.STATUS_PENDING_USER_ACTION ? "Tocca Aggiorna, poi Installa nella finestra di Android." : RIPROVA);
         if (s != PackageInstaller.STATUS_PENDING_USER_ACTION) return;
         // Alcuni telefoni chiedono comunque una conferma: basta toccare la notifica.
         Intent conferma = i.getParcelableExtra(Intent.EXTRA_INTENT); if (conferma == null) return;

@@ -36,7 +36,7 @@ final class Dati {
     volatile boolean okA1, okMac;
 
     private Dati(Context c) {
-        p = c.getSharedPreferences("dati", Context.MODE_PRIVATE);
+        p = c.getSharedPreferences("dati", Context.MODE_PRIVATE); versione = Aggiorna.versione(c);
         coda = new File(c.getFilesDir(), "coda"); coda.mkdirs();
         temp = new File(c.getCacheDir(), "slice.3mf"); memoria = new File(c.getFilesDir(), "memoria.json");
         collegamento = new File(c.getFilesDir(), "collegamento.json"); JSONObject x = null;
@@ -63,7 +63,7 @@ final class Dati {
     /** Schermo acceso da solo durante la stampa: attivo se non lo si spegne. */
     boolean schermo() { return p.getBoolean("schermoStampa", true); }
     void schermo(boolean v) { p.edit().putBoolean("schermoStampa", v).commit(); }
-    /** Vaso animato a stampante scollegata: attivo se non lo si spegne. */
+    /** Vaso animato quando non si stampa: attivo se non lo si spegne. */
     boolean salvaschermo() { return p.getBoolean("salvaschermo", true); }
     void salvaschermo(boolean v) { p.edit().putBoolean("salvaschermo", v).commit(); }
     boolean riposa(boolean inCarica, int batteria) {
@@ -202,8 +202,12 @@ final class Dati {
     String popupInterrotta() { return p.getString("popupInterrotta", ""); }
     void popup(String nome, String interrotta) { if (!nome.equals(popup()) || !interrotta.equals(popupInterrotta())) p.edit().putString("popup", nome).putString("popupInterrotta", interrotta).commit(); }
 
-    String esitoAggiornamento() { return p.getString("esitoAgg", ""); }
-    void esitoAggiornamento(String s) { p.edit().putString("esitoAgg", s).commit(); }
+    boolean daAvvisare() { JSONObject n = nuova; return n != null && !stampaInCorso() && !vistaStampa() && Versione.daAvvisare(n.optString("nome"), p.getString("aggRimandato", ""), p.getLong("aggRimandatoOra", 0), System.currentTimeMillis()); }
+    void rimandaAggiornamento() { JSONObject n = nuova; if (n != null) p.edit().putString("aggRimandato", n.optString("nome")).putLong("aggRimandatoOra", System.currentTimeMillis()).commit(); }
+    /** Vale solo per la versione che l'ha scritto: aggiornata l'app, "Tocca Installa" non deve restare. */
+    private final int versione;
+    String esitoAggiornamento() { return p.getInt("esitoAggVersione", 0) == versione ? p.getString("esitoAgg", "") : ""; }
+    void esitoAggiornamento(String s) { p.edit().putString("esitoAgg", s).putInt("esitoAggVersione", versione).commit(); }
 
     /** Stampe consegnate negli ultimi 7 giorni di cui manca l'esito. */
     synchronized List<JSONObject> senzaEsito() {
