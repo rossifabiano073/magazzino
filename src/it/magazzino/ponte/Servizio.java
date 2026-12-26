@@ -90,7 +90,8 @@ public class Servizio extends Service {
         IntentFilter h = new IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED");
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(hotspotCambiato, h, RECEIVER_EXPORTED); else registerReceiver(hotspotCambiato, h);
         filo = new Thread(this::ciclo, "stampante"); filo.start(); d.raccogli(); avvisaDomande();
-        filoTelegram = new Thread(this::telegram, "telegram"); filoTelegram.start();
+        d.telegram.toglie = id -> { boolean si = d.togliInterrotta(id); cambiato(); return si; };
+        filoTelegram = new Thread(this::telegram, "telegram"); filoTelegram.start(); persa();
         prossimaVersione = SystemClock.elapsedRealtime() + ATTESA_VERSIONE; comandi.schedule(() -> posta.execute(() -> aggiorna(false)), ATTESA_VERSIONE + 1000, TimeUnit.MILLISECONDS); // prima si sente la stampante: potrebbe essere al lavoro
     }
 
@@ -105,6 +106,7 @@ public class Servizio extends Service {
         if (i != null && "comando".equals(i.getAction())) { String a = i.getStringExtra("azione"), l = i.getStringExtra("lavoro"); int v = i.getIntExtra("valore", 0); if (a != null) comandi.execute(() -> comanda(a, v, l)); return START_STICKY; }
         if (i != null && "telegram".equals(i.getAction())) { svegliaTelegram(); avvisaDomande(); consegna(true); return START_STICKY; }
         if (i != null && "risposta".equals(i.getAction())) { avvisaDomande(); try { comandi.schedule(() -> { svegliaTelegram(); avvisaDomande(); consegna(true); }, Domande.RIPENSAMENTO + 300, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } return START_STICKY; } // prima si puo' annullare
+        if (i != null && "correggi".equals(i.getAction())) { Correzione c = d.correzione; if (c != null) try { comandi.schedule(() -> { try { posta.execute(() -> correggi(c)); } catch (RejectedExecutionException ignored) { } }, Math.max(0, c.dopo - System.currentTimeMillis()), TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } return START_STICKY; }
         if (i != null && "prova".equals(i.getAction())) { new Thread(this::provaTelegram, "prova-telegram").start(); return START_STICKY; }
         if (i != null && "abbina".equals(i.getAction())) { String c = i.getStringExtra("codice"); if (c != null) posta.execute(() -> abbina(c)); return START_STICKY; }
         if (i != null && "aggiorna".equals(i.getAction())) { d.aggiorno = true; cambiato(); posta.execute(() -> aggiorna(true)); return START_STICKY; }
@@ -150,11 +152,11 @@ public class Servizio extends Service {
         if (d.telegram.inProva()) return;
         synchronized (d.telegram) { d.esitoProva = "Invio in corso…"; cambiato(); String e = d.telegram.prova(); d.esitoProva = e == null ? "Messaggio di prova inviato." : e; cambiato(); } // null: appena inviato
     }
-    private void svegliaTelegram() { synchronized (codaTelegram) { chiamatoTelegram = true; codaTelegram.notifyAll(); } }
+    private void svegliaTelegram() { synchronized (codaTelegram) { chiamatoTelegram = true; codaTelegram.notifyAll(); } d.telegram.interrompi(); }
     private void telegram() {
         while (filoTelegram == Thread.currentThread()) {
             long attesa; String esito = "";
-            try { if (d.telegram.abbinato() && !d.registro.aperte().isEmpty()) sveglia.acquire(30000); attesa = d.telegram.giro(); }
+            try { if (d.telegram.abbinato() && !stampa && d.inAttesaDiBobine()) sveglia.acquire(70000); attesa = d.telegram.giro(); }
             catch (Telegram.Errore e) { esito = e.getMessage() + "."; attesa = Math.max(60, e.dopo) * 1000L; }
             catch (Exception e) { esito = "Telegram non raggiungibile: riprovo da solo."; attesa = 60000; }
             boolean cambio = !esito.equals(d.esitoTelegram); d.esitoTelegram = esito; int aperte = d.registro.aperte().size() + d.registro.sospese().size();
@@ -204,7 +206,7 @@ public class Servizio extends Service {
                 if (d.codice().isEmpty()) { stato(false, "Inserisci il codice di accesso"); attendi(0); continue; }
                 Rete r = rete(d.a1("impronta"));
                 try (Mqtt m = new Mqtt(r, d.ipA1(), d.codice(), d.a1("seriale"))) {
-                    mqtt = m; t.collegata(); d.vivo = new JSONObject(); errori = 0; stato(true, "Collegata"); consegna(true);
+                    mqtt = m; t.collegata(); d.vivo = new JSONObject(); errori = 0; stato(true, "Collegata"); ritrovata(); consegna(true);
                     while (filo == Thread.currentThread()) {
                         byte[] b = m.leggi(); if (b == null) continue;
                         JSONObject p; try { p = new JSONObject(new String(b, StandardCharsets.UTF_8)); } catch (JSONException e) { continue; }
@@ -221,9 +223,9 @@ public class Servizio extends Service {
                         if (!finite.isEmpty()) { d.attendeVia(true); cambiato(); ultimaLettura = SystemClock.elapsedRealtime(); completa(r, finite); consegna(true); }
                         else if (!t.inStampa() && SystemClock.elapsedRealtime() - ultimaLettura > 60000 && !d.daCompletare().isEmpty()) { ultimaLettura = SystemClock.elapsedRealtime(); completa(r, d.daCompletare()); consegna(true); }
                         else consegna(false);
-                        prevedi(r, t.stato()); monitora();
+                        prevedi(r, t.stato()); monitora(); scheda(v);
                     }
-                } finally { mqtt = null; d.okA1 = false; d.vivo = new JSONObject(); Comandi c = d.comando; if (c != null) chiudi(c, "Collegamento caduto: controlla la stampante prima di riprovare."); }
+                } finally { mqtt = null; d.okA1 = false; persa(); d.vivo = new JSONObject(); Comandi c = d.comando; if (c != null) chiudi(c, "Collegamento caduto: controlla la stampante prima di riprovare."); }
             } catch (InterruptedException e) { return;
             } catch (Mqtt.CodiceErrato e) { stato(false, "Codice di accesso errato"); try { attendi(0); } catch (InterruptedException x) { return; }
             } catch (Exception e) {
@@ -250,9 +252,29 @@ public class Servizio extends Service {
         d.telegram.avvisa("pausa", "In pausa: " + nome + "\n" + fare.replace("tocca Riprendi.", "tocca Riprendi sul telefono vicino alla stampante.")); svegliaTelegram();
     }
     private void interrotta(JSONObject e) {
-        String t = "Interrotta al " + e.optInt("percento") + "%"; illumina();
+        String t = "Interrotta al " + e.optInt("percento") + "%", n = t + ": " + e.optString("nome"); illumina();
         getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, FERMA).setSmallIcon(R.drawable.ic_notifica).setContentTitle(t).setContentText(e.optString("nome")).setContentIntent(apri()).setAutoCancel(true).build());
-        d.telegram.ritira("pausa"); d.telegram.avvisa("interrotta", t + ": " + e.optString("nome") + "\nGuarda la stampante. Non spegnerla ancora: devo leggere i grammi."); svegliaTelegram();
+        d.telegram.ritira("pausa"); d.telegram.interrotta(e.optString("id"), n, n + "\nGuarda la stampante. Non spegnerla ancora: devo leggere i grammi."); svegliaTelegram();
+    }
+
+    /** Tiene aggiornata la scheda della stampa su Telegram: decide lui quando mandarla davvero. */
+    private void scheda(JSONObject v) {
+        String s = v.optString("gcode_state"), k = Comandi.lavoro(v); if (Tracciatore.ATTIVI.contains(s)) d.telegram.comincia(k); else if (!s.isEmpty()) d.telegram.ferma();
+        if (!d.telegram.abbinato() || !v.has("task_id") || v.optString("subtask_name").isEmpty()) return;
+        if (Tracciatore.ATTIVI.contains(s)) d.telegram.scheda(k, s.equals("PAUSE") ? "pausa" : s.equals("RUNNING") ? "corre" : "prepara", d.racconta(v, System.currentTimeMillis()));
+        else if ((s.equals("FINISH") || s.equals("FAILED")) && !d.telegram.schedaChiusa(k)) {
+            JSONObject e = d.ultime().optJSONObject(0); if (e == null || d.memoria().has("corrente") || !e.optString("nome").equals(v.optString("subtask_name"))) return; Monitor.Stato m = d.monitor().stato; boolean via = m == Monitor.Stato.OK || m == Monitor.Stato.FERMO;
+            d.telegram.scheda(k, via ? "spegni" : "fine", Scheda.finita(e, via, Dati.circa(e), java.time.ZoneId.systemDefault()));
+        }
+    }
+
+    private static final long LONTANA = 10 * 60000L; private volatile long persaDa;
+    /** Collegamento caduto: se dopo 10 minuti la stampa era in corso e la stampante non risponde ancora, lo dice una volta. I cambi di rete durano molto meno. */
+    private void persa() { long ora = SystemClock.elapsedRealtime(); if (persaDa != 0) return; persaDa = ora; try { comandi.schedule(() -> lontana(ora), LONTANA, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } }
+    private void ritrovata() { persaDa = 0; d.telegram.ritira("scollegata"); }
+    private void lontana(long da) {
+        JSONObject c = d.memoria().optJSONObject("corrente"), u = d.ultimoVivo; if (d.okA1 || persaDa != da || c == null) return;
+        d.telegram.unaVolta("scollegata", c.optString("chiave"), "Non raggiungo la stampante\n" + c.optString("nome") + " era al " + c.optInt("percento") + "%" + (u == null ? "" : " alle " + java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(d.ultimoVivoOra).atZone(java.time.ZoneId.systemDefault()))) + ". Dai un'occhiata, ma non spegnerla.");
     }
 
     private static String descrivi(Tracciatore t) {
@@ -288,7 +310,7 @@ public class Servizio extends Service {
     /** A stampa appena partita legge quanto filamento serve, per avvisare se la bobina non basta. Al massimo tre tentativi. */
     private void prevedi(Rete r, JSONObject v) {
         String s = v.optString("gcode_state"); if (s.equals("PAUSE")) return;
-        if (!s.equals("RUNNING")) { if (!prevista.isEmpty() && !leggo) { prevista = ""; d.previsto = null; getSystemService(NotificationManager.class).cancel("filamento", 4); } return; }
+        if (!s.equals("RUNNING")) { if (!prevista.isEmpty() && !leggo) { prevista = ""; d.previsto = null; getSystemService(NotificationManager.class).cancel("filamento", 4); d.telegram.ritira("filamento"); } return; }
         String nome = v.optString("subtask_name"), gcode = v.optString("gcode_file"), k = nome + "|" + v.optString("task_id") + "|" + v.optString("subtask_id"); long ora = SystemClock.elapsedRealtime();
         if (leggo || nome.isEmpty() && gcode.isEmpty()) return;
         if (!k.equals(prevista)) { prevista = k; tentativi = 0; d.previsto = null; } else if (d.previsto != null || tentativi >= 3 || ora - ultimaPrevisione < 60000) return;
@@ -296,7 +318,7 @@ public class Servizio extends Service {
         try { previsioni.execute(() -> {
             try {
                 JSONObject x = Slice.leggi(r, d.ipA1(), d.codice(), nome, gcode, new File(getCacheDir(), "previsione.3mf")); if (x == null) return;
-                d.previsto = x; String scarsa = d.scarsa();
+                d.previsto = x; String scarsa = d.scarsa(); if (scarsa != null) d.telegram.unaVolta("filamento", Comandi.lavoro(v), Monitor.INSUFFICIENTE + "\n" + nome + ": " + scarsa.substring(0, 1).toLowerCase(Locale.ITALY) + scarsa.substring(1));
                 if (scarsa != null) getSystemService(NotificationManager.class).notify("filamento", 4, new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica).setContentTitle(Monitor.INSUFFICIENTE).setContentText(scarsa).setStyle(new Notification.BigTextStyle().bigText(scarsa)).setContentIntent(apri()).setAutoCancel(true).build());
                 cambiato();
             } catch (Exception e) { android.util.Log.i("Magazzino", "previsione: " + e); } finally { leggo = false; }
@@ -308,6 +330,14 @@ public class Servizio extends Service {
         if (!d.abbinata() || !subito && (ora - ultimaPosta < 60000 || (!Principale.visibile && !d.inAttesaDiBobine() && d.inCoda().isEmpty() && d.senzaEsito().isEmpty()))) return;
         ultimaPosta = ora;
         try { posta.execute(this::spedisci); } catch (RejectedExecutionException ignored) { }
+    }
+
+    /** Nello stesso filo della posta: l'elenco delle bobine non si rilegge a meta' di una correzione. */
+    private void correggi(Correzione c) {
+        if (d.correzione != c || !c.prendi()) return; cambiato();
+        try { c.manda(x -> { if (assente()) throw new IOException("senza rete"); IOException no = null; for (String host : new LinkedHashSet<>(Arrays.asList(d.ipMac(), d.mac("host")))) if (!host.isEmpty()) try { return new JSONObject(rete(d.mac("impronta")).http("POST", host, d.porta(), "/correggi", d.mac("token"), x.toString())); } catch (Rete.Rifiutata e) { throw e; } catch (IOException e) { no = e; } catch (Exception e) { no = new IOException(e); } throw no == null ? new IOException("senza indirizzo") : no; }, 2000); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        if (c.stato() == Correzione.Stato.SALVATA || c.stato() == Correzione.Stato.CAMBIATA) d.corretta(c.bobina, c.ora()); cambiato(); consegna(true);
     }
 
     private final Set<String> riletti = new HashSet<>();
@@ -327,7 +357,7 @@ public class Servizio extends Service {
                     try { r.http("POST", host, porta, "/stampa", d.mac("token"), e.toString()); d.mostra(e, Dati.CONSEGNATA); f.delete(); }
                     catch (Rete.Rifiutata x) { if (x.codice != 400) throw x; d.mostra(e, "Rifiutata dal dispositivo"); f.renameTo(new File(f.getPath() + ".rifiutata")); }
                 }
-                d.filamenti(s.optJSONArray("filamenti")); d.magazzino(s.optJSONArray("magazzino"));
+                d.filamenti(s.optJSONArray("filamenti")); d.correzioni = s.optBoolean("correzioni"); d.magazzino(s.optJSONArray("magazzino"));
                 d.registro.dalDispositivo(s.optJSONArray("domande")); List<JSONObject> ris = d.registro.daConsegnare();
                 for (JSONObject x : ris) {
                     try { r.http("POST", host, porta, "/risposta", d.mac("token"), new JSONObject().put("id", x.getString("mac")).put("bobine", x.getJSONArray("risposta")).toString()); }
@@ -382,11 +412,18 @@ public class Servizio extends Service {
     /** Aggiorna il cruscotto e avvisa una volta sola quando la stampante si puo' spegnere. */
     private void monitora() {
         long ora = SystemClock.elapsedRealtime(); boolean via = false;
+        if (!stampa) { Monitor m = d.monitor(); if (m.interrotta && m.stato == Monitor.Stato.OK && d.contaInterrotta()) try { comandi.schedule(this::cambiato, Monitor.RESTA + 500, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } }
         if (stampa) { d.popup("", ""); if (!d.attendeVia()) { d.attendeVia(true); getSystemService(NotificationManager.class).cancel("spegni", 3); } }
         else if (d.attendeVia()) { Monitor m = d.monitor(); via = m.stato == Monitor.Stato.OK; if (via) {
-            JSONObject e = d.ultime().optJSONObject(0); String g = e == null ? "" : Dati.circa(e); d.popup(e == null || e.optString("nome").isEmpty() ? "Stampa" : e.optString("nome"), m.interrotta ? m.titolo + "\n" + (g.isEmpty() ? "Dati salvati. " : "Grammi salvati, " + g + ". ") + "Puoi spegnere la stampante." : ""); d.attendeVia(false); illumina();
+            JSONObject e = d.ultime().optJSONObject(0); String g = e == null ? "" : Dati.circa(e); d.popup(e == null || e.optString("nome").isEmpty() ? "Stampa" : e.optString("nome"), m.interrotta ? m.titolo + "\n" + (g.isEmpty() ? "Dati salvati. " : "Grammi salvati, " + g + ". ") + "Puoi spegnere la stampante." : ""); d.attendeVia(false); illumina(); if (e != null) finita(e, m);
             getSystemService(NotificationManager.class).notify("spegni", 3, new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica).setContentTitle(m.titolo).setContentText(m.testo).setContentIntent(apri()).setAutoCancel(true).build()); } }
         if (via || Principale.visibile && ora - ultimoSchermo > 1000) { ultimoSchermo = ora; cambiato(); }
+    }
+    /** Fine su Telegram. Se c'e' la domanda sulle bobine ha gia' avvisato quella: un suono basta. Dopo un'interruzione si dice sempre quando si puo' spegnere. */
+    private void finita(JSONObject e, Monitor m) {
+        if (m.interrotta) { d.telegram.pronta(e.optString("id"), m.titolo + ": " + e.optString("nome"), Dati.circa(e).isEmpty() ? "Dati salvati" : "Grammi salvati", d.scadeInterrotta()); return; }
+        boolean chiesta = false; for (JSONObject x : d.registro.tutte()) chiesta |= x.optString("ev").equals(e.optString("id")); String g = Dati.circa(e), t = (e.optString("stato").equals("completed") ? "Finita" : "Fine non vista") + ": " + e.optString("nome") + "\n" + (g.isEmpty() || e.optString("stato").equals("incerta") ? "" : "Usati " + g + ". ") + "Puoi spegnere la stampante.";
+        d.telegram.finita(chiesta && d.telegram.acceso("scheda") ? "" : t, chiesta);
     }
     private void mac(String s) { d.statoMac = s; cambiato(); }
     private synchronized void stato(boolean ok, String s) {

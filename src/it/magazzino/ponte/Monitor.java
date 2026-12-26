@@ -13,12 +13,26 @@ final class Monitor {
     private Monitor(Stato s, String t, String x) { this(s, t, x, false); }
     private Monitor(Stato s, String t, String x, boolean i) { stato = s; titolo = t; testo = x; interrotta = i; }
 
-    static final String CODICE = "La stampante non accetta il codice", RETE = "Telefono senza rete";
+    static final String CALDA = "Salvata, aspetta il raffreddamento", CODICE = "La stampante non accetta il codice", RETE = "Telefono senza rete";
     /** Se la stampante non risponde per un motivo che si conosce, il titolo dice quello e non da' la colpa alla stampante. */
     Monitor conCausa(String causa, boolean inCorso) {
         if (causa.isEmpty()) return this; String x = causa.equals(CODICE) ? "Leggilo sulla stampante, in Impostazioni, LAN Only Mode, Access Code, poi riscrivilo qui." : "Accendi l'hotspot di questo telefono o collega il Wi-Fi.";
         return new Monitor(Stato.ATTENZIONE, causa, x + (inCorso ? " Non spegnere la stampante: la stampa può essere in corso." : ""));
     }
+
+    // ---- "Interrotta al 32%" resta in vista per qualche minuto da quando si puo' spegnere, poi basta lo storico
+
+    static final long RESTA = 5 * 60000L;
+    /** x = {id, da, tolta}: di quale stampa si sta contando e da quando. Si conserva, cosi' ne' un riavvio ne' la stampante spenta fanno ricominciare il conto. */
+    static JSONObject conta(JSONObject x, String id, long ora) {
+        try {
+            if (!x.optString("id").equals(id)) return new JSONObject().put("id", id).put("da", ora);
+            if (!x.optBoolean("tolta") && ora < x.optLong("da")) return new JSONObject().put("id", id).put("da", ora); // orologio tornato indietro
+            return x.optBoolean("tolta") || !passata(x, id, ora) ? x : new JSONObject(x.toString()).put("tolta", true);
+        } catch (JSONException e) { return x; }
+    }
+    static boolean passata(JSONObject x, String id, long ora) { return !id.isEmpty() && x.optString("id").equals(id) && (x.optBoolean("tolta") || x.optLong("da") > 0 && ora - x.optLong("da") >= RESTA); }
+    Monitor senzaInterrotta(boolean passata) { return interrotta && passata ? new Monitor(Stato.FERMO, "Stampante pronta", "Nessuna stampa da salvare.") : this; }
 
     static final String INSUFFICIENTE = "Il filamento potrebbe non bastare";
     /** Durante la stampa la mancanza di filamento conta piu' di "Stampa in corso"; una pausa resta in primo piano. */
@@ -79,7 +93,7 @@ final class Monitor {
         boolean freddo = t < FREDDO && vivo.optDouble("nozzle_target_temper", 0) < FREDDO;
         if (e == null) return new Monitor(Stato.FERMO, "Stampante pronta", "Nessuna stampa da salvare.");
         if (e.optString("stato").equals("failed")) return new Monitor(freddo ? Stato.OK : Stato.ATTESA, "Interrotta al " + e.optInt("percento") + "%", freddo ? "Grammi salvati. Puoi spegnere la stampante." : "Grammi salvati. Aspetta a spegnere: l'ugello è ancora caldo.", true);
-        if (!freddo) return new Monitor(Stato.ATTESA, "Salvata, aspetta il raffreddamento", Double.isNaN(t) ? "Attendo la temperatura dell'ugello." : String.format(Locale.ITALY, "Ugello a %.0f °C: si può spegnere sotto i %.0f °C.", t, FREDDO));
+        if (!freddo) return new Monitor(Stato.ATTESA, CALDA, Double.isNaN(t) ? "Attendo la temperatura dell'ugello." : String.format(Locale.ITALY, "Ugello a %.0f °C: si può spegnere sotto i %.0f °C.", t, FREDDO));
         return new Monitor(Stato.OK, "Salvata, puoi spegnere la stampante", "Grammi conservati e ugello freddo.");
     }
 }

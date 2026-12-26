@@ -29,11 +29,11 @@ final class Domande {
     JSONArray bobine() { JSONArray a = magazzino.get(), r = new JSONArray(); for (int i = 0; i < a.length(); i++) if (a.optJSONObject(i).optDouble("resto", 0) > 0) r.put(a.opt(i)); return r; }
     synchronized List<JSONObject> aperte() { List<JSONObject> r = new ArrayList<>(); for (JSONObject x : l) if (aperta(x)) r.add(copia(x)); return r; }
     /** Tempo per ripensarci dopo la conferma sul telefono: fino ad allora la risposta non parte. */
-    static final long RIPENSAMENTO = 10000;
-    static boolean sospesa(JSONObject x) { long m = x.optLong("dopo") - System.currentTimeMillis(); return x.has("risposta") && !x.optBoolean("consegnata") && !x.optBoolean("chiusa") && m > 0 && m <= RIPENSAMENTO; }
+    static final long RIPENSAMENTO = 10000, RIPENSAMENTO_TELEGRAM = 60000;
+    static boolean sospesa(JSONObject x) { long m = x.optLong("dopo") - System.currentTimeMillis(); return x.has("risposta") && !x.optBoolean("consegnata") && !x.optBoolean("chiusa") && m > 0 && m <= x.optLong("attesa", RIPENSAMENTO); } // oltre l'attesa: l'orologio e' cambiato
     synchronized List<JSONObject> sospese() { List<JSONObject> r = new ArrayList<>(); for (JSONObject x : l) if (sospesa(x)) r.add(copia(x)); return r; }
     /** Ritira una risposta non ancora partita. Restituisce le bobine scelte, o null se e' tardi. */
-    synchronized JSONArray annulla(String id) { JSONObject x = trova("id", id); if (x == null || !sospesa(x)) return null; JSONArray r = x.optJSONArray("risposta"); x.remove("risposta"); x.remove("fonte"); x.remove("dopo"); salva(); return r; }
+    synchronized JSONArray annulla(String id) { JSONObject x = trova("id", id); if (x == null || !sospesa(x)) return null; JSONArray r = x.optJSONArray("risposta"); for (String k : new String[]{"risposta", "fonte", "dopo", "attesa"}) x.remove(k); JSONObject t = x.optJSONObject("tg"); if (t != null) try { t.put("sporco", true).remove("chiuso"); } catch (JSONException ignored) { } salva(); return r; } // anche il messaggio su Telegram torna aperto
     synchronized List<JSONObject> tutte() { List<JSONObject> r = new ArrayList<>(); for (JSONObject x : l) r.add(copia(x)); return r; }
     synchronized JSONObject una(String id) { JSONObject x = trova("id", id); return x == null ? null : copia(x); }
 
@@ -77,6 +77,12 @@ final class Domande {
         for (int k = 0; k < b.length(); k++) if (b.getJSONObject(k).optString("colore").equalsIgnoreCase(c)) { if (m != null) return null; m = b.getJSONObject(k).optString("id"); } return m;
     }
 
+    /** C'e' una stampa non ancora registrata che usa, o potrebbe usare, questa bobina. */
+    synchronized boolean riguarda(String bobina) {
+        for (JSONObject x : l) { if (x.optBoolean("chiusa") || x.optBoolean("consegnata")) continue; JSONArray r = x.optJSONArray("risposta"), t = x.optJSONArray("tratti");
+            for (int i = 0; r != null && i < r.length(); i++) if (r.optString(i).equals(bobina)) return true;
+            for (int i = 0; r == null && t != null && i < t.length(); i++) if (t.optJSONObject(i).isNull("proposta") || t.optJSONObject(i).optString("proposta").equals(bobina)) return true; } return false;
+    }
     /** Risposta "non togliere": tutte le bobine sono "nessuna", cosi' la capisce anche la versione di prima. */
     static boolean niente(JSONArray r) { if (r == null || r.length() == 0) return false; for (int i = 0; i < r.length(); i++) if (!r.optString(i).equals("nessuna")) return false; return true; }
     static JSONArray niente(int n) { JSONArray r = new JSONArray(); for (int i = 0; i < n; i++) r.put("nessuna"); return r; }
@@ -92,7 +98,7 @@ final class Domande {
             JSONObject y = q.getJSONObject(i); String mac = y.getString("id"); viste.add(mac); JSONArray t = y.getJSONArray("tratti"); JSONObject x = trova("mac", mac);
             if (x == null) { x = simile("mac", y.optString("nome"), y.optString("fine"), false); if (x == null) { x = new JSONObject().put("id", nuovo()).put("nome", y.optString("nome")).put("fine", y.optString("fine")); l.add(x); } x.put("mac", mac); }
             x.remove("assente"); JSONArray r = x.optJSONArray("risposta"); if (niente(r) && r.length() != t.length() && !x.optBoolean("consegnata")) x.put("risposta", r = niente(t.length())); // un No vale comunque sia divisa la stampa
-            if (x.optBoolean("chiusa") || x.optBoolean("consegnata") || r != null && r.length() != t.length()) for (String k : new String[]{"chiusa", "risposta", "fonte", "consegnata", "dopo", "tg"}) x.remove(k); // non accettata: si richiede
+            if (x.optBoolean("chiusa") || x.optBoolean("consegnata") || r != null && r.length() != t.length()) for (String k : new String[]{"chiusa", "risposta", "fonte", "consegnata", "dopo", "attesa", "tg"}) x.remove(k); // non accettata: si richiede
             JSONObject m = x.optJSONObject("tg"); if (m != null && !String.valueOf(x.opt("tratti")).equals(t.toString())) m.put("sporco", true); // il messaggio deve dire i grammi giusti
             x.put("tratti", t).put("stimata", y.optBoolean("stimata")).put("interrotta", y.optBoolean("interrotta", y.optBoolean("stimata")));
         }
@@ -108,7 +114,7 @@ final class Domande {
     synchronized boolean rispondi(String id, JSONArray b, String fonte) { return rispondi(id, b, fonte, 0); }
     synchronized boolean rispondi(String id, JSONArray b, String fonte, long attesa) {
         JSONObject x = trova("id", id); if (x == null || !aperta(x) || b.length() != x.optJSONArray("tratti").length()) return false;
-        try { x.put("risposta", b).put("fonte", fonte); if (attesa > 0) x.put("dopo", System.currentTimeMillis() + attesa); else x.remove("dopo"); } catch (JSONException e) { return false; } salva(); return true;
+        try { x.put("risposta", b).put("fonte", fonte); if (attesa > 0) x.put("dopo", System.currentTimeMillis() + attesa).put("attesa", attesa); else { x.remove("dopo"); x.remove("attesa"); } } catch (JSONException e) { return false; } salva(); return true;
     }
     /** Risposte che il dispositivo puo' ricevere adesso: numero sul dispositivo e bobine. */
     synchronized List<JSONObject> daConsegnare() { List<JSONObject> r = new ArrayList<>(); for (JSONObject x : l) if (x.has("mac") && x.has("risposta") && !x.optBoolean("consegnata") && !x.optBoolean("chiusa") && !x.has("assente") && !sospesa(x)) r.add(copia(x)); return r; }

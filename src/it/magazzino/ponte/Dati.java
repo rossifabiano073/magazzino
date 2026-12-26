@@ -47,6 +47,7 @@ final class Dati {
         conf = x;
         registro = new Domande(p.getString("registro", "[]"), t -> p.edit().putString("registro", t).commit(), this::magazzino);
         telegram = new Telegram(Telegram.BASE, p.getString("telegram", "{}"), t -> p.edit().putString("telegram", t).commit(), registro);
+        telegram.fonte = this::racconta;
         if (!p.contains("telefono")) p.edit().putString("telefono", UUID.randomUUID().toString()).commit();
     }
 
@@ -59,8 +60,6 @@ final class Dati {
     /** Schermo acceso da solo durante la stampa: attivo se non lo si spegne. */
     boolean schermo() { return p.getBoolean("schermoStampa", true); }
     void schermo(boolean v) { p.edit().putBoolean("schermoStampa", v).commit(); }
-    boolean vistaMostrata() { return p.getBoolean("vista", false); }
-    void vistaMostrata(boolean v) { p.edit().putBoolean("vista", v).commit(); }
     private static final long MEZZORA = 30 * 60000L;
     /** Ultimo momento (orologio di sistema) in cui la stampante stava stampando. */
     volatile long ultimaAttiva = -MEZZORA;
@@ -71,8 +70,28 @@ final class Dati {
     String ipA1() { return p.getString("ipA1", a1("ip")); }
     String ipMac() { return p.getString("ipMac", mac("ip")); }
     String codice() { return p.getString("codice", ""); }
+    /** Risposta del bot a "stato", "bobine" o "stampe". */
+    private String racconta(String k) {
+        long ora = System.currentTimeMillis(); java.time.ZoneId z = java.time.ZoneId.systemDefault(); if (k.equals("bobine")) return Scheda.bobine(magazzino(), magazzinoOra(), ora, z); if (k.equals("stampe")) return Scheda.stampe(ultime(), ora, z, this::totale);
+        JSONObject v = vivo, u = ultimoVivo; boolean qui = okA1 && v.has("gcode_state"); if (!vistaStampa()) { Monitor m = monitor(); return m.titolo + "\n" + m.testo; }
+        if (qui) return racconta(v, ora); Quadro q = quadro(); return q.titolo + "\n" + q.dettaglio + "\n\n" + racconta(u, ultimoVivoOra);
+    }
+    /** La stampa in corso, a parole. */
+    String racconta(JSONObject v, long ora) { return Scheda.inCorso(v, ora, Quadro.daFare(previsto, v.optInt("mc_percent")).replace("tocca Riprendi.", "tocca Riprendi sul telefono vicino alla stampante."), pausa().optLong("da"), scarsa(), java.time.ZoneId.systemDefault()); }
     /** Bobine del magazzino con l'ora dell'ultima lettura: restano visibili anche a Mac spento. */
-    void magazzino(JSONArray b) { if (b != null) p.edit().putString("magazzino", b.toString()).putLong("magazzinoOra", System.currentTimeMillis()).commit(); }
+    /** Correzione dei grammi in corso o appena finita, null se non c'e'. Resta in memoria: finche' il dispositivo non risponde non e' salvata. */
+    volatile Correzione correzione; volatile boolean correzioni; // correzioni: il dispositivo sa farle
+    /** Peso corretto a mano: l'elenco si aggiorna senza l'avviso "quasi finita", che serve a chi non lo sa gia'. */
+    void corretta(String id, double grammi) {
+        JSONArray b = magazzino(); try { for (int i = 0; i < b.length(); i++) if (b.getJSONObject(i).optString("id").equals(id)) b.getJSONObject(i).put("resto", grammi); } catch (JSONException e) { return; } p.edit().putString("magazzino", b.toString()).commit();
+    }
+    /** Stampe i cui grammi verranno tolti dopo la correzione, o vuoto. */
+    String ancoraDaTogliere(String id) {
+        if (stampaInCorso()) { JSONObject b = null; try { b = Quadro.bobina(previsto, vivo, magazzino(), this::nome); } catch (JSONException ignored) { } if (b == null || b.optString("id").equals(id)) return "C'è una stampa in corso: i suoi grammi verranno tolti dopo, dal peso che scrivi adesso."; }
+        if (registro.riguarda(id)) return "C'è una stampa ancora da registrare: i suoi grammi verranno tolti dopo. Se hai già pesato la bobina, rispondi prima alla domanda.";
+        return inCoda().isEmpty() && senzaEsito().isEmpty() ? "" : "L'ultima stampa non è ancora stata tolta: se hai già pesato la bobina, aspetta un paio di minuti.";
+    }
+    void magazzino(JSONArray b) { if (b == null) return; telegram.quasiFinite(Scheda.scese(magazzino(), b), attendeVia()); p.edit().putString("magazzino", b.toString()).putLong("magazzinoOra", System.currentTimeMillis()).commit(); }
     JSONArray magazzino() { try { return new JSONArray(p.getString("magazzino", "[]")); } catch (JSONException e) { return new JSONArray(); } }
     long magazzinoOra() { return p.getLong("magazzinoOra", 0); }
 
@@ -80,7 +99,17 @@ final class Dati {
     volatile JSONObject previsto;
     String scarsa() { return Monitor.scarsa(previsto, magazzino(), this::nome); }
     boolean stampaInCorso() { return memoria().has("corrente") || okA1 && Tracciatore.ATTIVI.contains(vivo.optString("gcode_state")); }
-    Monitor monitor() { JSONObject m = memoria(); return Monitor.valuta(vivo, okA1, m, ultime()).conFilamento(scarsa()).conCausa(okA1 ? "" : causa, m.has("corrente")); }
+    Monitor monitor() { JSONObject m = memoria(); JSONArray u = ultime(); return Monitor.valuta(vivo, okA1, m, u).senzaInterrotta(Monitor.passata(interrotta(), id(u), System.currentTimeMillis())).conFilamento(scarsa()).conCausa(okA1 ? "" : causa, m.has("corrente")); }
+    private static String id(JSONArray u) { JSONObject e = u.optJSONObject(0); return e == null ? "" : e.optString("id"); }
+    private JSONObject interrotta() { try { return new JSONObject(p.getString("interrotta", "{}")); } catch (JSONException e) { return new JSONObject(); } }
+    /** Da chiamare finche' la prima pagina dice "Interrotta" e si puo' spegnere. Vero quando il conto comincia. */
+    synchronized boolean contaInterrotta() { JSONObject x = interrotta(), y = Monitor.conta(x, id(ultime()), System.currentTimeMillis()); if (y == x) return false; p.edit().putString("interrotta", y.toString()).commit(); return !y.optBoolean("tolta"); }
+    long scadeInterrotta() { return interrotta().optLong("da") + Monitor.RESTA; }
+    /** Tolta da Telegram prima del tempo. Falso se non c'e' piu', o se intanto se n'e' interrotta un'altra. */
+    synchronized boolean togliInterrotta(String id) {
+        JSONObject x = interrotta(); if (!id.equals(id(ultime())) || !id.equals(x.optString("id")) || Monitor.passata(x, id, System.currentTimeMillis())) return false;
+        try { p.edit().putString("interrotta", x.put("tolta", true).toString()).commit(); } catch (JSONException e) { return false; } return true;
+    }
     boolean vistaStampa() { return Quadro.inStampa(vivo, okA1, memoria().has("corrente"), ultimoVivo, ultimoVivoOra, System.currentTimeMillis()); }
     Quadro quadro() {
         JSONObject v = vivo, u = ultimoVivo; boolean ora = okA1 && v.has("gcode_state"); if (!ora && u != null) v = u;

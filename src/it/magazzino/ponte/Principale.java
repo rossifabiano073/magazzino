@@ -20,19 +20,20 @@ import org.json.*;
 
 /** Cruscotto orizzontale: a sinistra le sezioni, a destra quella scelta. */
 public class Principale extends Activity {
-    private static final int CRUSCOTTO = 0, MAGAZZINO = 1, STAMPE = 2, IMPOSTAZIONI = 3, SCARSA = 150; // grammi sotto cui una bobina e' quasi finita
+    private static final int CRUSCOTTO = 0, MAGAZZINO = 1, STAMPE = 2, IMPOSTAZIONI = 3, SCARSA = Scheda.POCHI; // grammi sotto cui una bobina e' quasi finita
     private static final String[] NOMI = {"Stampa", "Magazzino", "Storico", "Impostazioni"};
     private static int pagina = CRUSCOTTO;
     private Dati d;
     private final View[] pagine = new View[4], voci = new View[4];
-    private TextView avvisoTitolo, avvisoTesto, nomeStampa, percento, resta, strato, ugello, piatto, versoUgello, versoPiatto, popupTitolo, popupTesto, popupChiudi, a1, mac, ultimaNome, ultimaTesto, scorte, daFareTesto, vuoto, contoBobine, esitoAbbina, versione, nuovaTesto;
-    private ProgressBar barra;
+    private TextView casaTitolo, casaTesto, casaUltima, casaVuota, casaCollegamenti, casaCorretta, popupTitolo, popupTesto, popupChiudi, a1, mac, daFareTesto, vuoto, contoBobine, esitoAbbina, versione, nuovaTesto;
+    private Button casaTasto; private LinearLayout casaBobine, casaCorrezione, menu; private String casaMostrata = "\n";
+    private boolean riposo, foglioSospeso; private int primaDelRiposo;
     private EditText codice, ipA1, ipMac, codiceMac;
-    private LinearLayout elenco, domande, avvisoScheda, daFare, bobine;
+    private LinearLayout elenco, domande, daFare, bobine;
     private static final Map<String, String[]> scelte = new HashMap<>(); // bobine toccate ma non ancora confermate
     private int sospeseMostrate; private String aperteMostrate = "", domandeMostrate = "", bobineMostrate = "", stampeMostrate = "";
     private Lontano lontano;
-    private LinearLayout popup; private TextView popupNome, statoTelegram; private EditText codiceBot; private Button collegaTelegram, scollegaTelegram, provaTelegram; private TextView esitoProva; private boolean mangia;
+    private LinearLayout popup; private TextView popupNome, statoTelegram; private LinearLayout sceltaAvvisi; private EditText codiceBot; private Button collegaTelegram, scollegaTelegram, provaTelegram; private TextView esitoProva; private boolean mangia;
     private Button batteria, aggiorna, scorciatoia, installa; private LinearLayout nuovaScheda;
     private View comandi, luce; private TextView esitoComando; private long ignora, ultimoTocco;
     // Vista della stampa in corso: nera, con il tempo che manca in grande
@@ -43,7 +44,7 @@ public class Principale extends Activity {
     private final BroadcastReceiver cambi = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { mostra(); } };
     private final Handler orologio = new Handler(Looper.getMainLooper());
     /** Finche' lo schermo e' acceso chiede novita' al Mac ogni minuto, anche a stampante spenta. */
-    private final Runnable giro = new Runnable() { @Override public void run() { Servizio.avvia(Principale.this, "controllo"); mostra(); if (lontano.getVisibility() == View.VISIBLE) { lontano.sposta(); luce(Lontano.luce()); } orologio.postDelayed(this, 60000); } };
+    private final Runnable giro = new Runnable() { @Override public void run() { Servizio.avvia(Principale.this, "controllo"); mostra(); if (lontano.getVisibility() == View.VISIBLE) { lontano.sposta(); luce(Lontano.luce()); } if (riposo) sposta(); orologio.postDelayed(this, 60000); } };
     private final Runnable allontana = this::lontano, rivedi = this::mostra;
 
     @Override protected void onCreate(Bundle b) {
@@ -57,12 +58,12 @@ public class Principale extends Activity {
             for (View x : new View[]{lontano, grande}) x.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), v.getPaddingBottom()); // il nero arriva ai bordi, le scritte restano fuori dalla fotocamera
             return w;
         });
-        LinearLayout menu = new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL); menu.setGravity(Gravity.CENTER_VERTICAL); menu.setPadding(8 * px, 8 * px, 0, 8 * px); r.addView(menu, new LinearLayout.LayoutParams(104 * px, -1));
+        menu = new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL); menu.setGravity(Gravity.CENTER_VERTICAL); menu.setPadding(8 * px, 8 * px, 0, 8 * px); r.addView(menu, new LinearLayout.LayoutParams(80 * px, -1));
         int[] icone = {R.drawable.ic_stampa, R.drawable.ic_magazzino, R.drawable.ic_storico, R.drawable.ic_impostazioni};
-        for (int i = 0; i < 4; i++) { final int k = i; menu.addView(voci[i] = voce(NOMI[i], icone[i], v -> vai(k)), new LinearLayout.LayoutParams(-1, 0, 1)); }
+        for (int i = 0; i < 4; i++) { final int k = i; menu.addView(voci[i] = soloIcona(voce(NOMI[i], icone[i], v -> vai(k))), new LinearLayout.LayoutParams(-1, 0, 1)); }
         FrameLayout f = new FrameLayout(this); r.addView(f, new LinearLayout.LayoutParams(0, -1, 1));
         pagine[0] = cruscotto(); pagine[1] = magazzino(); pagine[2] = storico(); pagine[3] = impostazioni(); generale = r; for (View v : pagine) f.addView(v, new FrameLayout.LayoutParams(-1, -1));
-        FrameLayout tutto = new FrameLayout(this); tutto.addView(r, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(grande = grande(), new FrameLayout.LayoutParams(-1, -1)); lontano = new Lontano(this); lontano.setOnClickListener(v -> vicino()); tutto.addView(lontano, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(popup(), new FrameLayout.LayoutParams(-1, -1)); setContentView(tutto); barre(getWindow());
+        FrameLayout tutto = new FrameLayout(this); tutto.addView(r, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(grande = grande(), new FrameLayout.LayoutParams(-1, -1)); lontano = new Lontano(this); lontano.setOnClickListener(v -> vicino()); tutto.addView(foglio = foglio(), new FrameLayout.LayoutParams(-1, -1)); tutto.addView(lontano, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(popup(), new FrameLayout.LayoutParams(-1, -1)); setContentView(tutto); barre(getWindow());
         if (!d.abbinata() || d.codice().isEmpty()) pagina = IMPOSTAZIONI;
         vai(pagina); schermo();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -79,16 +80,29 @@ public class Principale extends Activity {
 
     @Override public void onUserInteraction() { ultimoTocco = SystemClock.elapsedRealtime(); conta(); }
     @Override public void onWindowFocusChanged(boolean si) { super.onWindowFocusChanged(si); if (si) { barre(getWindow()); conta(); mostra(); } else orologio.removeCallbacks(allontana); } // con una finestra aperta sopra non parte
-    @Override public void onBackPressed() { if (popup.getVisibility() == View.VISIBLE) chiudiPopup(); else if (lontano.getVisibility() == View.VISIBLE) vicino(); else super.onBackPressed(); }
+    @Override public void onBackPressed() { if (popup.getVisibility() == View.VISIBLE) chiudiPopup(); else if (riposo) sveglia(); else if (lontano.getVisibility() == View.VISIBLE) vicino(); else if (foglio.getVisibility() == View.VISIBLE) indietro(); else super.onBackPressed(); }
     private void conta() { orologio.removeCallbacks(allontana); orologio.postDelayed(allontana, Lontano.DOPO); }
     private void lontano() {
-        if (!visibile || !d.tieniAcceso() || pagina == IMPOSTAZIONI || getSystemService(android.view.accessibility.AccessibilityManager.class).isTouchExplorationEnabled()) return;
-        apriLontano();
+        if (!visibile || pagina == IMPOSTAZIONI || getSystemService(android.view.accessibility.AccessibilityManager.class).isTouchExplorationEnabled()) return;
+        if (!d.vistaStampa()) riposa(); else if (d.tieniAcceso()) apriLontano();
     }
-    private void apriLontano() { // la prima volta Android mostra sopra un avviso da chiudere a mano
-        d.vistaMostrata(true);
-        lontano.sposta(); lontano.setVisibility(View.VISIBLE); luce(Lontano.luce()); mostra();
+    /** Fuori stampa resta la prima pagina, con meno luce e spostata di poco ogni minuto per non lasciare il segno. Il primo tocco la riaccende e basta. */
+    private void riposa() {
+        if (riposo) return; lasciaFoglio(); primaDelRiposo = pagina; foglioSospeso = foglio.getVisibility() == View.VISIBLE; foglio.setVisibility(View.GONE); if (pagina != CRUSCOTTO) vai(CRUSCOTTO); riposo = true; sposta();
     }
+    private void sveglia() {
+        if (!riposo) return; riposo = false; sposta(); int k = foglioSospeso || primaDelRiposo == MAGAZZINO && !d.registro.aperte().isEmpty() ? primaDelRiposo : CRUSCOTTO; if (k != pagina) vai(k); // quello che si stava facendo si ritrova
+        if (foglioSospeso) { foglioSospeso = false; foglio.setVisibility(View.VISIBLE); mostraFoglio(); }
+    }
+    private void sposta() {
+        int[] p = riposo ? Lontano.posto() : new int[2]; for (View v : new View[]{menu, pagine[CRUSCOTTO]}) { v.setTranslationX(p[0] * px); v.setTranslationY(p[1] * px); }
+        float l = Lontano.luce(); if (riposo && popup.getVisibility() != View.VISIBLE) { float ora = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255f; l = Math.max(.02f, Math.min(l < 0 ? .25f : l, ora / 2)); } luce(riposo ? l : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+    }
+    /** Quando una stampa comincia o finisce mentre nessuno tocca, la vista a riposo cambia con lei. */
+    private void distanza() {
+        boolean stampa = d.vistaStampa(); if (riposo && stampa) { sveglia(); apriLontano(); } else if (lontano.getVisibility() == View.VISIBLE && !stampa && !bloccato()) { lontano.setVisibility(View.GONE); riposa(); } else if (riposo) sposta();
+    }
+    private void apriLontano() { lasciaFoglio(); lontano.sposta(); lontano.setVisibility(View.VISIBLE); luce(Lontano.luce()); mostra(); }
     // ---- "Puoi spegnere" a schermo intero, finche' non lo si tocca
 
     private View popup() {
@@ -106,11 +120,11 @@ public class Principale extends Activity {
     }
     private void chiudiPopup() {
         d.popup("", ""); ignora = SystemClock.elapsedRealtime() + 800; popup.setVisibility(View.GONE); getSystemService(NotificationManager.class).cancel("spegni", 3); boolean domanda = !d.registro.aperte().isEmpty();
-        if (lontano.getVisibility() == View.VISIBLE && (domanda || !bloccato())) vicino(); if (domanda) { vai(MAGAZZINO); ((ScrollView) ((ViewGroup) pagine[MAGAZZINO]).getChildAt(0)).scrollTo(0, 0); } mostra();
+        sveglia(); if (lontano.getVisibility() == View.VISIBLE && (domanda || !bloccato())) vicino(); if (domanda) { vai(MAGAZZINO); ((ScrollView) ((ViewGroup) pagine[MAGAZZINO]).getChildAt(0)).scrollTo(0, 0); } mostra();
     }
     /** Il tocco che chiude una vista a schermo intero, anche se doppio, non deve finire su quello che c'e' sotto. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) mangia = SystemClock.elapsedRealtime() < ignora; if (mangia) { onUserInteraction(); return true; } return super.dispatchTouchEvent(e);
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { mangia = SystemClock.elapsedRealtime() < ignora; if (riposo && popup.getVisibility() != View.VISIBLE) { sveglia(); mangia = true; } } if (mangia) { onUserInteraction(); return true; } return super.dispatchTouchEvent(e);
     }
     private boolean bloccato() { return getSystemService(KeyguardManager.class).isKeyguardLocked(); }
     private void vicino() {
@@ -129,11 +143,9 @@ public class Principale extends Activity {
     @Override protected void onStop() { visibile = false; orologio.removeCallbacks(giro); orologio.removeCallbacks(allontana); Servizio.avvia(this, "controllo"); unregisterReceiver(cambi); super.onStop(); }
 
     private void vai(int k) {
-        pagina = k;
+        pagina = k; boolean casa = k == CRUSCOTTO; generale.setBackgroundColor(casa ? 0xFF000000 : getColor(R.color.sfondo)); int si = casa ? Lontano.VERDE : accento, no = casa ? Lontano.TENUE : tenue;
         for (int i = 0; i < 4; i++) {
-            pagine[i].setVisibility(i == k ? View.VISIBLE : View.GONE); boolean s = i == k; voci[i].setSelected(s);
-            voci[i].setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), s ? fondo(scheda) : null, fondo(0xFFFFFFFF)));
-            ((ImageView) ((ViewGroup) voci[i]).getChildAt(0)).setImageTintList(ColorStateList.valueOf(s ? accento : tenue)); TextView t = (TextView) ((ViewGroup) voci[i]).getChildAt(1); t.setTextColor(s ? testo : tenue); t.setTypeface(s ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            boolean s = i == k; pagine[i].setVisibility(s ? View.VISIBLE : View.GONE); voci[i].setSelected(s); voci[i].setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(casa ? 0x55FFFFFF : 0x33888888), null, fondo(0xFFFFFFFF))); tinta(voci[i], s ? si : no);
         }
         vista(true);
     }
@@ -141,36 +153,53 @@ public class Principale extends Activity {
 
     // ---- Pagine
 
+    /** Fuori stampa: nera, senza riquadri. Stato in alto, bobine aperte al centro, luce in basso; il resto compare solo se serve. */
     private View cruscotto() {
-        LinearLayout r = new LinearLayout(this); r.setPadding(12 * px, 0, 16 * px, 0);
-        LinearLayout sinistra = new LinearLayout(this); sinistra.setOrientation(LinearLayout.VERTICAL); r.addView(sinistra, new LinearLayout.LayoutParams(0, -1, 3));
-        ScrollView ss = new ScrollView(this); ss.setVerticalScrollBarEnabled(false); sinistra.addView(ss, new LinearLayout.LayoutParams(-1, 0, 1)); LinearLayout s = new LinearLayout(this); s.setOrientation(LinearLayout.VERTICAL); ss.addView(s); comandi(sinistra);
-        LinearLayout destra = new LinearLayout(this); destra.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(0, -1, 2); dp.setMarginStart(12 * px); r.addView(destra, dp);
-        ScrollView st = new ScrollView(this); st.setVerticalScrollBarEnabled(false); destra.addView(st, new LinearLayout.LayoutParams(-1, 0, 1)); LinearLayout t = new LinearLayout(this); t.setOrientation(LinearLayout.VERTICAL); st.addView(t);
-        avvisoScheda = scheda(s); avvisoScheda.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); avvisoTitolo = scritta("", 20, testo, true); avvisoTesto = scritta("", 14, testo, false); avvisoScheda.addView(avvisoTitolo); avvisoScheda.addView(avvisoTesto);
-        LinearLayout c = scheda(s); nomeStampa = scritta("", 16, tenue, false); nomeStampa.setMaxLines(1); nomeStampa.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); c.addView(nomeStampa);
-        LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); percento = scritta("", 40, testo, true); percento.setFontFeatureSettings("tnum"); l.addView(percento);
-        resta = scritta("", 16, testo, false); resta.setGravity(Gravity.END); resta.setFontFeatureSettings("tnum"); l.addView(resta, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(l);
-        barra = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); barra.setMax(100); barra.setProgressTintList(ColorStateList.valueOf(accento)); barra.setProgressBackgroundTintList(ColorStateList.valueOf(tenue)); c.addView(barra, new LinearLayout.LayoutParams(-1, 12 * px));
-        LinearLayout m = new LinearLayout(this); m.setPadding(0, 6 * px, 0, 0); strato = misura(m, "Strato"); ugello = misura(m, "Ugello"); piatto = misura(m, "Piatto"); versoUgello = sotto(ugello); versoPiatto = sotto(piatto); c.addView(m);
+        LinearLayout r = new LinearLayout(this); r.setOrientation(LinearLayout.VERTICAL); r.setPadding(20 * px, 18 * px, 32 * px, 6 * px);
+        LinearLayout su = new LinearLayout(this); r.addView(su, new LinearLayout.LayoutParams(-1, -2)); Typeface medio = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        LinearLayout s = new LinearLayout(this); s.setOrientation(LinearLayout.VERTICAL); s.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); su.addView(s, new LinearLayout.LayoutParams(0, -2, 1));
+        casaTitolo = scritta("", 32, Lontano.CHIARO, false); casaTitolo.setTypeface(medio); casaTitolo.setLineSpacing(0, 1); casaTitolo.setMaxLines(2); casaTitolo.setEllipsize(android.text.TextUtils.TruncateAt.END); if (Build.VERSION.SDK_INT >= 28) casaTitolo.setAccessibilityHeading(true); s.addView(casaTitolo);
+        casaTesto = scritta("", 15, Lontano.TENUE, false); casaTesto.setMaxLines(2); casaTesto.setEllipsize(android.text.TextUtils.TruncateAt.END); casaTesto.setPadding(0, 2 * px, 0, 0); s.addView(casaTesto);
+        casaUltima = scritta("", 15, Lontano.TENUE, false); casaUltima.setMaxLines(2); casaUltima.setGravity(Gravity.END); casaUltima.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.setMarginStart(24 * px); p.topMargin = 12 * px; casaUltima.setMaxWidth(320 * px); su.addView(casaUltima, p);
 
-        daFare = scheda(t); daFare.addView(scritta("Da fare", 14, tenue, false)); daFareTesto = scritta("", 16, testo, true); daFare.addView(daFareTesto);
-        scorciatoia = bottone("", true); scorciatoia.setOnClickListener(v -> { boolean errato = d.causa.equals(Monitor.CODICE); vai(errato || !d.abbinata() || d.codice().isEmpty() ? IMPOSTAZIONI : MAGAZZINO); if (errato) codice.post(() -> { codice.requestFocus(); getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(codice, 0); }); }); daFare.addView(scorciatoia);
-        nuovaScheda = scheda(t); nuovaScheda.addView(scritta("Aggiornamento", 14, tenue, false)); nuovaTesto = scritta("", 16, testo, true); nuovaScheda.addView(nuovaTesto); installa = bottone("Aggiorna", true); installa.setOnClickListener(v -> aggiorna()); nuovaScheda.addView(installa);
-        c = scheda(t); c.addView(scritta("Ultima stampa", 14, tenue, false)); ultimaNome = scritta("", 16, testo, true); ultimaNome.setMaxLines(1); ultimaNome.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); c.addView(ultimaNome); ultimaTesto = scritta("", 14, testo, false); c.addView(ultimaTesto);
-        c = scheda(t); c.addView(scritta("Bobine quasi finite", 14, tenue, false)); scorte = scritta("", 16, testo, true); c.addView(scorte);
-        LinearLayout fissa = scheda(destra); fissa.setPadding(16 * px, 10 * px, 16 * px, 10 * px); ((LinearLayout.LayoutParams) fissa.getLayoutParams()).bottomMargin = 12 * px; a1 = collegamento(fissa, "Stampante"); mac = collegamento(fissa, "Dispositivo");
+        casaCorrezione = striscia(r); casaCorretta = (TextView) casaCorrezione.getChildAt(0); casaTasto = (Button) casaCorrezione.getChildAt(1);
+        daFare = striscia(r); daFareTesto = (TextView) daFare.getChildAt(0); scorciatoia = (Button) daFare.getChildAt(1);
+        scorciatoia.setOnClickListener(v -> { boolean errato = d.causa.equals(Monitor.CODICE); vai(errato || !d.abbinata() || d.codice().isEmpty() ? IMPOSTAZIONI : MAGAZZINO); if (errato) codice.post(() -> { codice.requestFocus(); getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(codice, 0); }); });
+
+        FrameLayout f = new FrameLayout(this); r.addView(f, new LinearLayout.LayoutParams(-1, 0, 1));
+        casaBobine = new LinearLayout(this); casaBobine.setGravity(Gravity.CENTER_HORIZONTAL); casaBobine.setBaselineAligned(false); casaBobine.setWeightSum(Casa.BOBINE); f.addView(casaBobine, new FrameLayout.LayoutParams(-1, -1)); casaVuota = scritta("", 16, Lontano.TENUE, false); casaVuota.setGravity(Gravity.CENTER); f.addView(casaVuota, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout giu = new LinearLayout(this); giu.setGravity(Gravity.CENTER_VERTICAL); giu.setMinimumHeight(48 * px); r.addView(giu, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); l.setMinimumHeight(48 * px); l.setPadding(0, 0, 12 * px, 0); l.setFocusable(true); l.setContentDescription(""); l.setOnClickListener(accendi()); pulsante(l); l.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, fondo(0xFFFFFFFF)));
+        l.addView(new ImageView(this), new LinearLayout.LayoutParams(24 * px, 24 * px)); TextView t = scritta("", 14, Lontano.CHIARO, false); t.setPadding(8 * px, 0, 0, 0); l.addView(t); giu.addView(l); luce = l;
+        casaCollegamenti = scritta("", 14, Lontano.TENUE, false); casaCollegamenti.setMaxLines(2); giu.addView(casaCollegamenti, new LinearLayout.LayoutParams(0, -2, 1));
+        esitoComando = scritta("", 14, Lontano.ROSSO, true); esitoComando.setMaxLines(2); esitoComando.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); giu.addView(esitoComando, new LinearLayout.LayoutParams(0, -2, 1));
+        nuovaScheda = new LinearLayout(this); nuovaScheda.setGravity(Gravity.CENTER_VERTICAL); nuovaTesto = scritta("", 14, Lontano.CHIARO, false); nuovaTesto.setMaxLines(2); nuovaScheda.addView(nuovaTesto); installa = azione(nuovaScheda, "Aggiorna"); installa.setOnClickListener(v -> aggiorna()); giu.addView(nuovaScheda);
         return r;
     }
-
-    // ---- Comandi alla stampante, sempre visibili sotto la stampa
-
-    private void comandi(LinearLayout r) {
-        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setPadding(0, 8 * px, 0, 12 * px); r.addView(c, new LinearLayout.LayoutParams(-1, -2)); comandi = c; // sotto la parte che scorre
-        esitoComando = scritta("", 14, avviso, true); esitoComando.setPadding(4 * px, 0, 4 * px, 6 * px); esitoComando.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(esitoComando);
-        LinearLayout l = new LinearLayout(this); l.setBackground(fondo(scheda)); l.setPadding(4 * px, 4 * px, 4 * px, 4 * px); c.addView(l);
-        luce = comando(l, accendi()); // gli altri comandi servono solo mentre stampa, e stanno nella vista grande
+    /** Riga con una cosa da fare e il suo pulsante, senza riquadro: si vede perche' e' l'unica scritta chiara a meta' pagina. */
+    private LinearLayout striscia(LinearLayout r) {
+        LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); l.setMinimumHeight(48 * px); l.setVisibility(View.GONE); TextView t = scritta("", 16, Lontano.CHIARO, true); t.setMaxLines(2); t.setEllipsize(android.text.TextUtils.TruncateAt.END); t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); l.addView(t, new LinearLayout.LayoutParams(0, -2, 1)); azione(l, ""); r.addView(l, new LinearLayout.LayoutParams(-1, -2)); return l;
     }
+    /** Pulsante di sola scritta verde, allineato al margine destro. */
+    private Button azione(LinearLayout l, String s) {
+        Button b = new Button(this); b.setText(s); b.setAllCaps(false); b.setTextSize(16); b.setTextColor(Lontano.VERDE); b.setMinHeight(48 * px); b.setMinimumHeight(48 * px); b.setMinWidth(48 * px); b.setMinimumWidth(48 * px); b.setPadding(12 * px, 0, 12 * px, 0); b.setStateListAnimator(null);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, fondo(0xFFFFFFFF))); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.setMarginStart(12 * px); p.setMarginEnd(-12 * px); l.setClipToPadding(false); l.setClipChildren(false); l.addView(b, p); return b;
+    }
+    /** Una bobina con grammi e nome: il disegno prende lo spazio che resta, al massimo 124 dp. */
+    private final class Cella extends LinearLayout {
+        private final ImageView m = new ImageView(Principale.this);
+        Cella(JSONObject x) {
+            super(Principale.this); setOrientation(VERTICAL); setGravity(Gravity.CENTER); setPadding(4 * px, 0, 4 * px, 0); double g = x.optDouble("resto", 0); boolean poca = g < SCARSA; m.setImageDrawable(bobina(x)); addView(m, new LayoutParams(-1, 0));
+            TextView t = scritta(String.format(Locale.ITALY, "%.0f g", g), 22, poca ? Lontano.ROSSO : Lontano.CHIARO, false); t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); t.setFontFeatureSettings("tnum"); t.setGravity(Gravity.CENTER); t.setMaxLines(1); t.setPadding(0, 6 * px, 0, 0); addView(t, new LayoutParams(-1, -2));
+            t = scritta(x.optString("nome"), 14, Lontano.TENUE, false); t.setLineSpacing(0, 1); t.setGravity(Gravity.CENTER_HORIZONTAL); t.setLines(2); /* sempre lo stesso spazio: i dischi restano uguali */ t.setEllipsize(android.text.TextUtils.TruncateAt.END); addView(t, new LayoutParams(-1, -2));
+            setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, fondo(0xFFFFFFFF))); setFocusable(true); pulsante(this); setContentDescription(x.optString("nome") + ", " + x.optString("id") + ", " + Correzione.g(g) + (poca ? ", quasi finita" : "") + ". Correggi i grammi"); setOnClickListener(v -> apriFoglio(x.optString("id")));
+        }
+        @Override protected void onMeasure(int w, int h) {
+            m.getLayoutParams().height = 0; super.onMeasure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)); m.getLayoutParams().height = Math.max(32 * px, Math.min(124 * px, MeasureSpec.getSize(h) - getMeasuredHeight())); super.onMeasure(w, h);
+        }
+    }
+    private static void pulsante(View b) { b.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo i) { super.onInitializeAccessibilityNodeInfo(v, i); i.setClassName(Button.class.getName()); } }); }
     private View.OnClickListener accendi() { return v -> { Boolean x = Comandi.luce(d.vivo); manda(Comandi.LUCE, x != null && x ? 0 : 1, null); }; }
 
     /** La stampa in corso: quanto manca in grande, che cosa fare se serve qualcuno, comandi in basso con Ferma da sola a destra. */
@@ -179,7 +208,7 @@ public class Principale extends Activity {
         LinearLayout su = new LinearLayout(this); su.setGravity(Gravity.CENTER_VERTICAL); g.addView(su, new LinearLayout.LayoutParams(-1, 56 * px));
         gTitolo = scritta("", 22, Lontano.CHIARO, true); gTitolo.setMaxLines(1); gTitolo.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); gTitolo.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); su.addView(gTitolo, new LinearLayout.LayoutParams(0, -2, 1));
         int[] icone = {R.drawable.ic_magazzino, R.drawable.ic_storico, R.drawable.ic_impostazioni};
-        for (int i = 0; i < 3; i++) { final int k = i + 1; View b = voce(NOMI[k], icone[i], v -> vai(k)); tinta(b, Lontano.TENUE); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, fondo(0xFFFFFFFF))); su.addView(b, new LinearLayout.LayoutParams(96 * px, -1)); }
+        for (int i = 0; i < 3; i++) { final int k = i + 1; View b = soloIcona(voce(NOMI[k], icone[i], v -> vai(k))); tinta(b, Lontano.TENUE); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), null, fondo(0xFFFFFFFF))); LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(56 * px, -1); if (i == 2) vp.setMarginEnd(-15 * px); su.addView(b, vp); } g.setClipToPadding(false); su.setClipChildren(false); // l'ultima icona arriva al margine degli altri testi
         LinearLayout r = new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL); r.setMinimumHeight(28 * px); gRiga = r; g.addView(r, new LinearLayout.LayoutParams(-1, -2));
         gDettaglio = scritta("", 18, Lontano.TENUE, false); gDettaglio.setMaxLines(2); gDettaglio.setEllipsize(android.text.TextUtils.TruncateAt.END); r.addView(gDettaglio, new LinearLayout.LayoutParams(0, -2, 1));
         gMisure = scritta("", 16, Lontano.TENUE, false); gMisure.setMaxLines(1); gMisure.setFontFeatureSettings("tnum"); gMisure.setPadding(16 * px, 0, 0, 0); r.addView(gMisure);
@@ -227,7 +256,7 @@ public class Principale extends Activity {
         for (View b : new View[]{gPausa, gLuce, gVelocita, gFerma}) if (b.getVisibility() == View.GONE) b.setVisibility(View.INVISIBLE); // il posto resta: gli altri non si spostano
         String e = !si ? "I comandi tornano appena la stampante risponde." : aspetta ? "Aspetto la conferma della stampante…" : d.esitoComando; scrivi(gEsito, e); gEsito.setTextColor(!si || aspetta ? Lontano.TENUE : Lontano.ROSSO); gEsito.setVisibility(e.isEmpty() ? View.INVISIBLE : View.VISIBLE);
         JSONObject b = null; try { b = e.isEmpty() ? Quadro.bobina(d.previsto, v, d.magazzino(), d::nome) : null; } catch (JSONException ignored) { } gBobina.setVisibility(b == null ? View.INVISIBLE : View.VISIBLE);
-        if (b != null) { scrivi(gNome, b.optString("nome")); String n = b.optString("nota"); scrivi(gNota, b.optString("id") + (n.isEmpty() ? "" : ", " + n)); gDisegno.setImageDrawable(bobina(b)); }
+        if (b != null) { scrivi(gNome, b.optString("nome")); String n = b.optString("nota"); scrivi(gNota, b.optString("id") + (n.isEmpty() ? "" : ", " + n)); String k = b.optString("id") + b.optString("colore") + b.optDouble("resto"); if (!k.equals(gDisegno.getTag())) { gDisegno.setTag(k); gDisegno.setImageDrawable(bobina(b)); } }
     }
     private static void scrivi(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }
 
@@ -240,17 +269,16 @@ public class Principale extends Activity {
     /** Icona con la scritta sotto, come le voci del menu. */
     private View comando(LinearLayout l, View.OnClickListener c) {
         View b = voce("", R.drawable.ic_pausa, c); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), null, fondo(0xFFFFFFFF)));
-        b.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo i) { super.onInitializeAccessibilityNodeInfo(v, i); i.setClassName(Button.class.getName()); } });
-        l.addView(b, new LinearLayout.LayoutParams(0, -2, 1)); return b;
+        pulsante(b); l.addView(b, new LinearLayout.LayoutParams(0, -2, 1)); return b;
     }
     private void manda(String azione, int valore, String lavoro) {
         try { startForegroundService(new Intent(this, Servizio.class).setAction("comando").putExtra("azione", azione).putExtra("valore", valore).putExtra("lavoro", lavoro)); } catch (RuntimeException e) { d.esitoComando = "Comando non inviato. Riprova."; mostra(); }
     }
     private void mostraComandi() {
         JSONObject v = d.vivo; boolean aspetta = d.comando != null, si = d.okA1 && !v.optString("gcode_state").isEmpty(); String e = aspetta ? "Aspetto la conferma della stampante…" : d.esitoComando;
-        comandi.setVisibility(si || !e.isEmpty() ? View.VISIBLE : View.GONE); esitoComando.setVisibility(e.isEmpty() ? View.GONE : View.VISIBLE); if (!e.contentEquals(esitoComando.getText())) esitoComando.setText(e); esitoComando.setTextColor(aspetta ? tenue : avviso);
+        esitoComando.setVisibility(e.isEmpty() ? View.GONE : View.VISIBLE); casaCollegamenti.setVisibility(e.isEmpty() ? View.VISIBLE : View.GONE); scrivi(esitoComando, e); esitoComando.setTextColor(aspetta ? Lontano.TENUE : Lontano.ROSSO);
         Boolean l = Comandi.luce(v); boolean accesa = l != null && l;
-        aspetto(luce, accesa ? R.drawable.ic_luce_accesa : R.drawable.ic_luce_spenta, l == null ? "Luce" : accesa ? "Luce accesa" : "Luce spenta", accesa ? "Spegni luce" : "Accendi luce", accesa ? accento : testo);
+        aspetto(luce, accesa ? R.drawable.ic_luce_accesa : R.drawable.ic_luce_spenta, l == null ? "Luce" : accesa ? "Luce accesa" : "Luce spenta", accesa ? "Spegni luce" : "Accendi luce", accesa ? Lontano.VERDE : Lontano.CHIARO);
         attiva(luce, si && Comandi.ammesso(Comandi.LUCE, v), aspetta);
     }
     private static void aspetto(View b, int icona, String scritta, String descrizione, int colore) {
@@ -262,8 +290,8 @@ public class Principale extends Activity {
 
     private View magazzino() {
         LinearLayout r = new LinearLayout(this); r.setPadding(12 * px, 0, 16 * px, 0); LinearLayout c = colonna(r, 1);
-        domande = new LinearLayout(this); domande.setOrientation(LinearLayout.VERTICAL); c.addView(domande);
-        titolo(c, "Magazzino"); contoBobine = scritta("", 14, tenue, false); c.addView(contoBobine);
+        corretta = new LinearLayout(this); corretta.setOrientation(LinearLayout.VERTICAL); c.addView(corretta); domande = new LinearLayout(this); domande.setOrientation(LinearLayout.VERTICAL); c.addView(domande);
+        titolo(c, "Magazzino"); contoBobine = scritta("", 14, tenue, false); c.addView(contoBobine); invitoBobine = scritta("Tocca una bobina per correggere i grammi.", 14, tenue, false); c.addView(invitoBobine);
         bobine = new LinearLayout(this); bobine.setOrientation(LinearLayout.VERTICAL); c.addView(bobine); return r;
     }
 
@@ -283,18 +311,24 @@ public class Principale extends Activity {
         c.addView(scritta("Sulla stampante: Impostazioni, LAN Only Mode, Access Code. Non serve attivare la modalità LAN.", 14, tenue, false));
         b = bottone("Salva e collega", true); b.setOnClickListener(v -> salva()); c.addView(b);
 
+        c = scheda(t); c.addView(scritta("Collegamenti", 18, testo, true)); a1 = collegamento(c, "Stampante"); mac = collegamento(c, "Dispositivo");
         c = scheda(t); c.addView(scritta("Questo telefono", 18, testo, true));
         Switch w = new Switch(this); w.setText("Schermo acceso durante la stampa"); w.setTextSize(16); w.setTextColor(testo); w.setMinHeight(48 * px); w.setChecked(d.schermo()); w.setOnCheckedChangeListener((v, x) -> { d.schermo(x); schermo(); }); c.addView(w, new LinearLayout.LayoutParams(-1, -2));
-        c.addView(scritta("Si accende da solo quando parte una stampa. Dopo un minuto senza tocchi mostra stato e percentuale in grande. Tieni il telefono in carica e lascia aperta questa app.", 14, tenue, false));
-        b = bottone("Mostra la vista grande", false); b.setOnClickListener(v -> apriLontano()); contorno(b); c.addView(b);
+        c.addView(scritta("Si accende da solo quando parte una stampa. Dopo un minuto senza tocchi mostra stato e percentuale in grande. Fuori stampa abbassa la luce. Tieni il telefono in carica e lascia aperta questa app.", 14, tenue, false));
+        b = bottone("Mostra la vista grande", false); b.setOnClickListener(v -> { if (d.vistaStampa()) apriLontano(); else vai(CRUSCOTTO); }); contorno(b); c.addView(b);
         batteria = bottone("Consenti di restare attiva in background", false); batteria.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())))); contorno(batteria); c.addView(batteria);
         aggiorna = bottone("Consenti gli aggiornamenti automatici", false); aggiorna.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())))); contorno(aggiorna); c.addView(aggiorna);
 
-        c = scheda(s); c.addView(scritta("3. Telegram, se vuoi", 18, testo, true)); c.addView(scritta("Ti avvisa se una stampa va in pausa o si interrompe, e dopo una stampa con pausa puoi scegliere le bobine da lì. Crea un bot con @BotFather e scrivi qui il codice che ti dà. Resta solo su questo telefono.", 14, tenue, false));
+        c = scheda(s); c.addView(scritta("3. Telegram, se vuoi", 18, testo, true)); c.addView(scritta("Ti avvisa quando una stampa finisce, va in pausa o si interrompe. Puoi chiedere a che punto è e scegliere le bobine da lì. Crea un bot con @BotFather e scrivi qui il codice che ti dà. Resta solo su questo telefono.", 14, tenue, false));
         codiceBot = campo(c, "Codice del bot", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); collegaTelegram = bottone("Collega Telegram", true); collegaTelegram.setOnClickListener(v -> telegram()); c.addView(collegaTelegram);
         statoTelegram = scritta("", 16, testo, true); statoTelegram.setPadding(0, 8 * px, 0, 0); statoTelegram.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(statoTelegram);
         provaTelegram = bottone("Manda messaggio di prova", false); contorno(provaTelegram); provaTelegram.setOnClickListener(v -> { provaTelegram.setEnabled(false); Servizio.avvia(this, "prova"); }); c.addView(provaTelegram);
         esitoProva = scritta("", 14, testo, false); esitoProva.setPadding(0, 4 * px, 0, 8 * px); esitoProva.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); c.addView(esitoProva);
+        sceltaAvvisi = new LinearLayout(this); sceltaAvvisi.setOrientation(LinearLayout.VERTICAL); sceltaAvvisi.addView(scritta("Che cosa mandare", 16, testo, true));
+        for (int i = 0; i < Telegram.TIPI.length; i++) { String k = Telegram.TIPI[i][0]; Switch a = new Switch(this); a.setText(Telegram.TIPI[i][1]); a.setTextSize(16); a.setTextColor(testo); a.setMinHeight(48 * px); a.setTag(k); a.setOnClickListener(v -> {
+            boolean si = a.isChecked(); if (si || !k.equals("pausa")) { d.telegram.accendi(k, si); return; } a.setChecked(true);
+            apri(new AlertDialog.Builder(this).setTitle("Spegnere questi avvisi?").setMessage("La stampante può restare ferma senza che tu lo sappia.").setPositiveButton("Spegni", (y, n) -> { d.telegram.accendi(k, false); mostra(); }).setNegativeButton("Lascia acceso", null)); }); sceltaAvvisi.addView(a, new LinearLayout.LayoutParams(-1, -2)); }
+        c.addView(sceltaAvvisi);
         scollegaTelegram = bottone("Scollega Telegram", false); contorno(scollegaTelegram); scollegaTelegram.setOnClickListener(v -> apri(new AlertDialog.Builder(this).setTitle("Scollegare Telegram?").setMessage("Il codice del bot viene cancellato da questo telefono. Per ricollegarlo dovrai scriverlo di nuovo.").setPositiveButton("Scollega", (x, i) -> { d.esitoProva = ""; d.telegram.collega(""); Servizio.avvia(this, "telegram"); mostra(); }).setNegativeButton("Annulla", null))); c.addView(scollegaTelegram);
 
         c = scheda(t); c.addView(scritta("Indirizzi", 18, testo, true)); c.addView(scritta("L'app li trova da sola: cambiali solo se serve.", 14, tenue, false));
@@ -326,7 +360,7 @@ public class Principale extends Activity {
         if (!c.isEmpty() && c.length() != 8) { codice.setError("Il codice è di 8 caratteri"); codice.requestFocus(); return; }
         if (!validi(x, y)) return;
         d.salva(x, y, c); codice.setText(""); Servizio.avvia(this, "riprova");
-        Toast.makeText(this, "Salvato, mi collego", Toast.LENGTH_SHORT).show(); vai(CRUSCOTTO); mostra(); if (!d.vistaMostrata() && d.schermo()) apriLontano();
+        Toast.makeText(this, "Salvato, mi collego", Toast.LENGTH_SHORT).show(); vai(CRUSCOTTO); mostra();
     }
 
     private boolean validi(String x, String y) {
@@ -353,52 +387,33 @@ public class Principale extends Activity {
         a1.setText(d.okA1 ? "Collegata" : d.statoA1); a1.setTextColor(d.okA1 ? accento : testo); mac.setText(d.statoMac.split(":")[0]); mac.setTextColor(d.okMac ? accento : testo);
         codice.setHint(d.codice().isEmpty() ? "8 caratteri" : "Salvato"); esitoAbbina.setText(!d.esitoAbbina.isEmpty() ? d.esitoAbbina : d.abbinata() ? "Abbinato." : "Non ancora abbinato.");
         statoTelegram.setText(d.telegram.descrivi() + (d.telegram.attivo() && !d.esitoTelegram.isEmpty() ? "\n" + d.esitoTelegram : "")); scollegaTelegram.setVisibility(d.telegram.attivo() ? View.VISIBLE : View.GONE); codiceBot.setHint(d.telegram.attivo() ? "Salvato" : "");
-        boolean ab = d.telegram.abbinato(); provaTelegram.setVisibility(ab ? View.VISIBLE : View.GONE); provaTelegram.setEnabled(!d.telegram.inProva()); esitoProva.setText(d.esitoProva); esitoProva.setVisibility(ab && !d.esitoProva.isEmpty() ? View.VISIBLE : View.GONE);
+        boolean ab = d.telegram.abbinato(); sceltaAvvisi.setVisibility(ab ? View.VISIBLE : View.GONE); for (String[] y : Telegram.TIPI) { Switch a = sceltaAvvisi.findViewWithTag(y[0]); if (a.isChecked() != d.telegram.acceso(y[0])) a.setChecked(d.telegram.acceso(y[0])); } provaTelegram.setVisibility(ab ? View.VISIBLE : View.GONE); provaTelegram.setEnabled(!d.telegram.inProva()); esitoProva.setText(d.esitoProva); esitoProva.setVisibility(ab && !d.esitoProva.isEmpty() ? View.VISIBLE : View.GONE);
         mostraPopup();
         batteria.setVisibility(getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()) ? View.GONE : View.VISIBLE);
         aggiorna.setVisibility(getPackageManager().canRequestPackageInstalls() ? View.GONE : View.VISIBLE);
         versione.setText("Versione " + Aggiorna.nome(this) + (d.esitoAggiornamento().isEmpty() ? "" : "\nUltimo aggiornamento " + d.esitoAggiornamento()));
         JSONObject n = d.nuova; String es = d.esitoAggiornamento(); nuovaScheda.setVisibility(n != null && !d.stampaInCorso() ? View.VISIBLE : View.GONE);
-        if (n != null) { nuovaTesto.setText("Versione " + n.optString("nome") + (d.aggiorno ? ": la scarico…" : " pronta") + (es.isEmpty() || d.aggiorno ? "" : "\nUltimo tentativo " + es)); installa.setEnabled(!d.aggiorno); installa.setAlpha(d.aggiorno ? .5f : 1); }
-        schermo(); stampa(); mostraComandi(); domande(); bobine(); storia(); vista(false);
+        if (n != null) { scrivi(nuovaTesto, "Versione " + n.optString("nome") + (d.aggiorno ? ": la scarico…" : " pronta") + (es.isEmpty() || d.aggiorno ? "" : "\nUltimo tentativo " + es)); installa.setEnabled(!d.aggiorno); installa.setAlpha(d.aggiorno ? .5f : 1); }
+        distanza(); schermo(); stampa(); mostraComandi(); corretta(); domande(); bobine(); mostraFoglio(); storia(); vista(false);
     }
 
     private void stampa() {
-        JSONObject v = d.vivo; JSONArray u = d.ultime(); Monitor m = d.monitor(); String s = v.optString("gcode_state");
-        boolean ok = m.stato == Monitor.Stato.OK && !m.interrotta, male = m.stato == Monitor.Stato.ATTENZIONE || m.interrotta; int su = ok ? getColor(R.color.su_accento) : testo;
-        avvisoTitolo.setText((ok ? "✓ " : male ? "! " : "") + m.titolo); avvisoTesto.setText(m.testo); avvisoTitolo.setTextColor(male ? avviso : su); avvisoTesto.setTextColor(su);
-        GradientDrawable g = fondo(ok ? accento : scheda); if (male) g.setStroke(2 * px, avviso); avvisoScheda.setBackground(g);
-        boolean attiva = d.okA1 && Tracciatore.ATTIVI.contains(s), prepara = attiva && !s.equals("RUNNING") && !s.equals("PAUSE"), vista = d.okA1 && !s.isEmpty();
-        String n = v.optString("subtask_name"); nomeStampa.setText(!vista ? "Nessun dato dalla stampante" : n.isEmpty() ? "Nessuna stampa" : n);
-        int pc = Math.max(0, Math.min(100, v.optInt("mc_percent"))); boolean fermo = !vista || prepara || s.equals("IDLE");
-        percento.setText(fermo ? "–" : pc + "%"); barra.setProgress(fermo ? 0 : pc); barra.setContentDescription("Avanzamento " + (fermo ? 0 : pc) + "%");
-        int min = v.optInt("mc_remaining_time");
-        resta.setText(!vista ? "" : prepara ? "In preparazione" : s.equals("PAUSE") ? "In pausa" + (min > 0 ? "\nMancano " + durata(min) + " di stampa" : "") : attiva && min > 0 ? "Mancano " + durata(min) + "\nFine alle " + DateTimeFormatter.ofPattern("HH:mm").format(LocalTime.now().plusMinutes(min)) : s.equals("FINISH") ? "Finita" : s.equals("FAILED") ? "Interrotta" : "");
-        strato.setText(vista && !fermo && v.optInt("total_layer_num") > 0 ? v.optInt("layer_num") + " di " + v.optInt("total_layer_num") : "–");
-        gradi(v, "nozzle", ugello, versoUgello); gradi(v, "bed", piatto, versoPiatto);
-
-        JSONObject e = u.optJSONObject(0); ultimaNome.setText(e == null ? "Ancora nessuna" : e.optString("nome"));
-        if (e == null) ultimaTesto.setText(""); else { JSONObject x = e.optJSONObject("esito"); boolean no = x != null && x.optString("stato").equals("non_scalata"); ultimaTesto.setText(no ? x.optString("testo") : d.totale(e) + "\n" + (x == null ? e.optString("consegna") : x.optString("stato").equals("scalata") ? "Tolta dal magazzino" : x.optString("testo"))); ultimaTesto.setTextColor(no ? avviso : testo); }
-        JSONArray q = d.domande().optJSONArray("domande"); int k = q == null ? 0 : q.length(); boolean incompleta = !d.abbinata() || d.codice().isEmpty(), errato = !d.okA1 && d.causa.equals(Monitor.CODICE);
+        JSONArray u = d.ultime(), b = d.magazzino(); Monitor m = d.monitor(); JSONArray q = d.domande().optJSONArray("domande"); int k = q == null ? 0 : q.length(); boolean incompleta = !d.abbinata() || d.codice().isEmpty(), errato = !d.okA1 && d.causa.equals(Monitor.CODICE);
+        Casa c = Casa.fai(m, d.okA1 && !d.vivo.optString("gcode_state").isEmpty(), d.okA1 || d.statoA1.equals("In attesa della rete"), u, ZonedDateTime.now());
+        scrivi(casaTitolo, incompleta && !d.okA1 ? "Da collegare" : c.titolo); casaTitolo.setTextColor(c.male ? Lontano.ROSSO : Lontano.CHIARO); casaTitolo.setTextSize(casaTitolo.length() > 26 ? 24 : 32); scrivi(casaTesto, c.dettaglio); casaTesto.setVisibility(c.dettaglio.isEmpty() || errato ? View.GONE : View.VISIBLE); scrivi(casaUltima, c.ultima);
         daFare.setVisibility(k > 0 || incompleta || errato ? View.VISIBLE : View.GONE);
         int rotte = 0; for (JSONObject x : d.registro.aperte()) if (x.optBoolean("interrotta")) rotte++;
-        daFareTesto.setText(errato ? "Riscrivi il codice della stampante" : incompleta ? "Completa il collegamento" : rotte == k ? k == 1 ? "Togliere i grammi della stampa interrotta?" : "Togliere i grammi di " + k + " stampe interrotte?" : rotte > 0 ? "Rispondi per " + k + " stampe" : k == 1 ? "Indica le bobine usate" : "Indica le bobine di " + k + " stampe"); scorciatoia.setText(errato ? "Scrivi il codice" : incompleta ? "Apri le impostazioni" : rotte > 0 ? "Rispondi" : "Scegli le bobine");
+        scrivi(daFareTesto, errato ? "Riscrivi il codice della stampante" : incompleta ? "Completa il collegamento" : rotte == k ? k == 1 ? "Togliere i grammi della stampa interrotta?" : "Togliere i grammi di " + k + " stampe interrotte?" : rotte > 0 ? k + " stampe aspettano una risposta" : k == 1 ? "Indica le bobine usate" : "Indica le bobine di " + k + " stampe"); scrivi(scorciatoia, errato ? "Scrivi il codice" : incompleta ? "Apri le impostazioni" : rotte > 0 ? "Rispondi" : "Scegli le bobine");
+        String no = incompleta ? "" : (d.okA1 || errato || d.statoA1.equals("In attesa della rete") ? "" : "Stampante scollegata") + (d.okMac || d.statoMac.equals("Non ancora contattato") ? "" : "\nDispositivo non raggiungibile"); scrivi(casaCollegamenti, no.trim());
+        String chiave = b.toString() + d.okMac; if (!chiave.equals(casaMostrata)) { // si ridisegnano solo se cambia qualcosa
+            casaMostrata = chiave; casaBobine.removeAllViews(); List<JSONObject> l = Casa.aperte(b); for (JSONObject x : l) casaBobine.addView(new Cella(x), new LinearLayout.LayoutParams(0, -1, 1)); casaVuota.setText(l.isEmpty() ? Casa.nessuna(b, d.okMac) : ""); }
         if (lontano.getVisibility() == View.VISIBLE) if (d.vistaStampa()) lontano.aggiorna(d.quadro()); else lontano.aggiorna(m, (k > 0 ? daFareTesto.getText() + "  ·  " : "") + "Stampante " + (d.okA1 ? "collegata" : "non collegata") + "  ·  Dispositivo " + (d.okMac ? "raggiungibile" : "non raggiungibile"));
-        JSONArray b = d.magazzino(); StringBuilder t = new StringBuilder(); int altre = 0, viste = 0;
-        for (int i = 0; i < b.length(); i++) { JSONObject x = b.optJSONObject(i); if (x.optDouble("resto") >= SCARSA) continue; if (++viste > 3) { altre++; continue; } t.append(t.length() > 0 ? "\n" : "").append(x.optString("nome")).append(String.format(Locale.ITALY, ": %.0f g", x.optDouble("resto"))); }
-        scorte.setText(b.length() == 0 ? "In attesa del dispositivo" : t.length() == 0 ? "Nessuna" : t + (altre > 0 ? "\ne altre " + altre : ""));
-    }
-    private static String durata(int min) { return Quadro.durata(min); }
-    /** Temperatura attuale; l'obiettivo si vede solo mentre lo sta raggiungendo. */
-    private void gradi(JSONObject v, String k, TextView ora, TextView verso) {
-        if (!d.okA1 || !v.has(k + "_temper")) { ora.setText("–"); verso.setText(""); return; } double a = v.optDouble(k + "_temper"), o = v.optDouble(k + "_target_temper", 0);
-        ora.setText(String.format(Locale.ITALY, "%.0f °C", a)); verso.setText(o > 0 && Math.abs(o - a) > 5 ? String.format(Locale.ITALY, "verso %.0f °C", o) : "");
     }
 
     private void bobine() {
         JSONArray b = d.magazzino(); String chiave = b.toString(); double tot = 0; for (int i = 0; i < b.length(); i++) tot += b.optJSONObject(i).optDouble("resto", 0);
         contoBobine.setText(b.length() == 0 ? "Le bobine compaiono appena il dispositivo è raggiungibile." : String.format(Locale.ITALY, "%d bobine, %.1f kg in tutto. Aggiornato %s", b.length(), tot / 1000, DateTimeFormatter.ofPattern("d MMM 'alle' HH:mm", Locale.ITALY).withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(d.magazzinoOra()))));
-        if (chiave.equals(bobineMostrate)) return; bobineMostrate = chiave; bobine.removeAllViews();
+        invitoBobine.setVisibility(b.length() == 0 ? View.GONE : View.VISIBLE); if (chiave.equals(bobineMostrate)) return; bobineMostrate = chiave; bobine.removeAllViews();
         List<JSONObject> l = new ArrayList<>(); for (int i = 0; i < b.length(); i++) l.add(b.optJSONObject(i)); l.sort(Comparator.comparingInt(x -> x.optDouble("resto") < SCARSA ? 0 : 1)); // prima quelle quasi finite
         LinearLayout riga = null;
         for (int i = 0; i < l.size() || i % 3 != 0; i++) {
@@ -409,7 +424,8 @@ public class Principale extends Activity {
             LinearLayout h = new LinearLayout(this); h.setGravity(Gravity.CENTER_VERTICAL); disegno(h, x, 48); TextView n = scritta(x.optString("nome"), 14, testo, true); n.setMinLines(2); n.setMaxLines(2); n.setGravity(Gravity.CENTER_VERTICAL); n.setEllipsize(android.text.TextUtils.TruncateAt.END); h.addView(n, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(h);
             LinearLayout z = new LinearLayout(this); z.setGravity(Gravity.BOTTOM); TextView g = scritta(String.format(Locale.ITALY, "%.0f g", resto), 22, poca ? avviso : testo, true); g.setFontFeatureSettings("tnum"); z.addView(g, new LinearLayout.LayoutParams(0, -2, 1)); z.addView(scritta(x.optString("id"), 14, tenue, false)); c.addView(z);
             ProgressBar q = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); q.setMax(1000); q.setProgress((int) (1000 * resto / Math.max(1, pieno))); q.setProgressTintList(ColorStateList.valueOf(poca ? avviso : accento)); q.setProgressBackgroundTintList(ColorStateList.valueOf(tenue)); q.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); c.addView(q, new LinearLayout.LayoutParams(-1, 8 * px));
-            if (poca) c.addView(scritta("Quasi finita", 14, avviso, true));
+            if (poca) c.addView(scritta(resto <= 0 ? "Finita" : "Quasi finita", 14, avviso, true));
+            c.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), fondo(scheda), null)); c.setFocusable(true); c.setContentDescription(x.optString("nome") + ", " + x.optString("id") + ", " + Correzione.g(resto) + ". Correggi i grammi"); c.setOnClickListener(v -> apriFoglio(x.optString("id")));
         }
     }
 
@@ -426,6 +442,82 @@ public class Principale extends Activity {
         }
     }
 
+    // ---- Correzione a mano dei grammi: un foglio a tutto schermo con la sua tastiera, cosi' quella di Android non copre nulla
+
+    private static final int PESO = 0, TARA = 1, RIEPILOGO = 2;
+    private LinearLayout foglio, corretta, fRiga, fRiepilogo; private TextView invitoBobine, fTitolo, fDomanda, fNumero, fErrore, fDa, fDiff, fAvviso; private LinearLayout fBobina; private Button fBilancia, fAvanti, fConferma;
+    private int passo; private String fId = "", scritto = "", lordo = "", correttaMostrata = ""; private boolean conBobina, provato; private double fVisto, fNuovo, fTotale;
+
+    private LinearLayout foglio() {
+        LinearLayout f = new LinearLayout(this); f.setOrientation(LinearLayout.VERTICAL); f.setPadding(24 * px, 12 * px, 24 * px, 12 * px); f.setBackgroundColor(getColor(R.color.sfondo)); f.setClickable(true); f.setVisibility(View.GONE);
+        fRiga = new LinearLayout(this); fRiga.setBaselineAligned(false); f.addView(fRiga, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout s = new LinearLayout(this), t = new LinearLayout(this); s.setOrientation(LinearLayout.VERTICAL); t.setOrientation(LinearLayout.VERTICAL); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); fRiga.addView(s, p); p = new LinearLayout.LayoutParams(0, -1, 1); p.setMarginStart(24 * px); fRiga.addView(t, p);
+        ScrollView v = new ScrollView(this); LinearLayout a = new LinearLayout(this); a.setOrientation(LinearLayout.VERTICAL); v.addView(a); s.addView(v, new LinearLayout.LayoutParams(-1, 0, 1));
+        fTitolo = scritta("Correggi i grammi", 18, testo, true); if (Build.VERSION.SDK_INT >= 28) fTitolo.setAccessibilityHeading(true); a.addView(fTitolo); fBobina = new LinearLayout(this); fBobina.setGravity(Gravity.CENTER_VERTICAL); fBobina.setPadding(0, 8 * px, 0, 12 * px); a.addView(fBobina);
+        fDomanda = scritta("", 16, testo, false); a.addView(fDomanda); fNumero = scritta("", 44, testo, true); fNumero.setFontFeatureSettings("tnum"); fNumero.setMaxLines(1); a.addView(fNumero); fErrore = scritta("", 14, avviso, true); fErrore.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); a.addView(fErrore);
+        fBilancia = bottone("", false); contorno(fBilancia); fBilancia.setOnClickListener(x -> { conBobina = !conBobina; lordo = ""; scritto = ""; passa(PESO); }); s.addView(fBilancia);
+        String[] k = {"1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "<"}; LinearLayout riga = null;
+        for (int i = 0; i < k.length; i++) { String c = k[i]; if (i % 3 == 0) { riga = new LinearLayout(this); LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-1, 0, 1); if (i > 0) q.topMargin = 8 * px; t.addView(riga, q); }
+            Button b = bottone(c.equals("<") ? "Cancella" : c, false); b.setTextSize(c.equals("<") ? 16 : 24); b.setMinHeight(0); b.setMinimumHeight(0); b.setPadding(0, 0, 0, 0); if (c.equals(",")) b.setContentDescription("Virgola"); LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(0, -1, 1); if (i % 3 > 0) q.setMarginStart(8 * px); riga.addView(b, q);
+            b.setOnClickListener(x -> { scritto = Correzione.tasto(scritto, c); provato = false; mostraFoglio(); }); if (c.equals("<")) b.setOnLongClickListener(x -> { scritto = ""; provato = false; mostraFoglio(); return true; }); }
+        LinearLayout z = new LinearLayout(this); Button no = bottone("Annulla", false); contorno(no); no.setOnClickListener(x -> chiudiFoglio()); fAvanti = bottone("Continua", true); fAvanti.setOnClickListener(x -> avanti()); LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(0, -2, 1); z.addView(no, q); q = new LinearLayout.LayoutParams(0, -2, 1); q.setMarginStart(8 * px); z.addView(fAvanti, q); q = new LinearLayout.LayoutParams(-1, -2); q.topMargin = 12 * px; t.addView(z, q);
+        fRiepilogo = new LinearLayout(this); fRiepilogo.setOrientation(LinearLayout.VERTICAL); f.addView(fRiepilogo, new LinearLayout.LayoutParams(-1, -1)); v = new ScrollView(this); a = new LinearLayout(this); a.setOrientation(LinearLayout.VERTICAL); v.addView(a); fRiepilogo.addView(v, new LinearLayout.LayoutParams(-1, 0, 1));
+        a.addView(scritta("Confermi la correzione?", 18, testo, true)); fDa = scritta("", 32, testo, true); fDa.setPadding(0, 12 * px, 0, 4 * px); a.addView(fDa); fDiff = scritta("", 16, tenue, false); a.addView(fDiff); fAvviso = scritta("", 16, avviso, true); fAvviso.setPadding(0, 12 * px, 0, 0); a.addView(fAvviso);
+        z = new LinearLayout(this); no = bottone("Indietro", false); contorno(no); no.setOnClickListener(x -> indietro()); fConferma = bottone("Conferma", true); fConferma.setOnClickListener(x -> conferma()); q = new LinearLayout.LayoutParams(0, -2, 1); z.addView(no, q); q = new LinearLayout.LayoutParams(0, -2, 1); q.setMarginStart(16 * px); z.addView(fConferma, q); fRiepilogo.addView(z, new LinearLayout.LayoutParams(-1, -2)); return f;
+    }
+    private void apriFoglio(String id) {
+        Correzione c = d.correzione; if (c != null && c.inCorso()) { Toast.makeText(this, "Aspetta: sto ancora salvando la correzione di " + c.bobina, Toast.LENGTH_LONG).show(); return; }
+        JSONObject x = trova(id, d.magazzino()); if (x == null) return; fId = id; fVisto = x.optDouble("resto", 0); fTotale = x.optDouble("totale", 1000); scritto = ""; lordo = ""; conBobina = false;
+        fBobina.removeAllViews(); disegno(fBobina, x, 48); fBobina.addView(scritta(x.optString("nome") + "\n" + id + " · risultano " + Correzione.g(fVisto), 16, testo, false), new LinearLayout.LayoutParams(0, -2, 1)); foglio.setVisibility(View.VISIBLE); passa(PESO);
+    }
+    private void indietro() { if (passo == RIEPILOGO) passa(conBobina ? TARA : PESO); else if (passo == TARA) passa(PESO); else chiudiFoglio(); }
+    /** Aperto e lasciato li' senza scrivere nulla: non deve ricomparire ore dopo. */
+    private void lasciaFoglio() { if (foglio.getVisibility() == View.VISIBLE && scritto.isEmpty() && lordo.isEmpty()) foglio.setVisibility(View.GONE); }
+    private void chiudiFoglio() { foglio.setVisibility(View.GONE); ignora = SystemClock.elapsedRealtime() + 400; }
+    private void passa(int k) { if (k == PESO && passo != PESO && conBobina && !lordo.isEmpty()) { scritto = lordo; lordo = ""; } passo = k; provato = false; ignora = SystemClock.elapsedRealtime() + 300; mostraFoglio(); }
+    private void avanti() {
+        double x = Correzione.leggi(scritto); String no = conBobina && passo == PESO ? Double.isNaN(x) ? "Scrivi quanto segna la bilancia." : null : passo == TARA && Double.isNaN(x) ? "Scrivi quanto pesa la bobina vuota." : Correzione.errore(passo == TARA ? Correzione.leggi(lordo) - x : x, fVisto, fTotale);
+        if (no != null) { provato = true; fErrore.setText(no); mostraFoglio(); return; } if (conBobina && passo == PESO) { lordo = scritto; scritto = ""; passa(TARA); return; }
+        fNuovo = Correzione.due(passo == TARA ? Correzione.leggi(lordo) - x : x); passa(RIEPILOGO);
+    }
+    /** Perche' adesso non si puo' correggere, o vuoto. */
+    private String impedita() { return !d.okMac ? "Il dispositivo non è raggiungibile. Accendilo: i grammi si correggono solo quando risponde." : !d.correzioni ? "La parte sul dispositivo va aggiornata per poter correggere i grammi." : ""; }
+    private void mostraFoglio() {
+        if (foglio == null || foglio.getVisibility() != View.VISIBLE) return; String no = impedita(); boolean si = no.isEmpty(); fRiga.setVisibility(passo == RIEPILOGO ? View.GONE : View.VISIBLE); fRiepilogo.setVisibility(passo == RIEPILOGO ? View.VISIBLE : View.GONE);
+        for (Button b : new Button[]{fAvanti, fConferma}) { b.setEnabled(si); b.setAlpha(si ? 1 : .5f); }
+        if (passo == RIEPILOGO) {
+            fDa.setText(Correzione.riepilogo(fId, fVisto, fNuovo)); double q = fNuovo - fVisto; fDiff.setText(Correzione.g(Math.abs(q)) + (q < 0 ? " in meno" : " in più") + (conBobina ? ". Peso con la bobina " + Correzione.g(fNuovo + Correzione.leggi(scritto)) + ", bobina vuota " + Correzione.g(Correzione.leggi(scritto)) : ""));
+            String a = d.ancoraDaTogliere(fId), z = fNuovo > 0 ? "" : "A 0 g la bobina risulta finita: resta nell'elenco, ma non viene più proposta per le stampe."; fAvviso.setText(si ? z + (z.isEmpty() || a.isEmpty() ? "" : "\n") + a : no); return;
+        }
+        fDomanda.setText(!conBobina ? "Quanti grammi restano?" : passo == PESO ? "Quanto segna la bilancia, con la bobina?" : "Quanto pesa la bobina vuota?"); fNumero.setText(scritto.isEmpty() ? "– g" : scritto + " g"); fNumero.setTextColor(scritto.isEmpty() ? tenue : testo);
+        fErrore.setText(!si ? no : provato ? fErrore.getText() : passo == TARA && scritto.isEmpty() ? "Se non lo sai, pesane una vuota uguale." : ""); fErrore.setTextColor(!si || provato ? avviso : tenue); fBilancia.setText(conBobina ? "Scrivo solo il filamento" : "L'ho pesata con la bobina");
+    }
+    private void conferma() {
+        Correzione c = d.correzione; if (passo != RIEPILOGO || !impedita().isEmpty() || c != null && c.inCorso()) return; JSONObject x = trova(fId, d.magazzino()); correggi(new Correzione(fId, x == null ? "" : x.optString("nome"), fVisto, fNuovo, Correzione.RIPENSAMENTO)); chiudiFoglio(); ((ScrollView) ((ViewGroup) pagine[MAGAZZINO]).getChildAt(0)).scrollTo(0, 0);
+    }
+    private void correggi(Correzione c) { d.correzione = c; ignora = SystemClock.elapsedRealtime() + 600; Servizio.avvia(this, "correggi"); mostra(); }
+    /** Come sta andando la correzione. Dice "salvata" solo quando lo ha detto il dispositivo. */
+    private void corretta() {
+        Correzione c = d.correzione; String k = c == null ? "" : System.identityHashCode(c) + " " + c.stato() + d.okMac; if (k.equals(correttaMostrata)) return; correttaMostrata = k; corretta.removeAllViews(); casaCorretta(c); if (c == null) return; String cambio = Correzione.riepilogo(c.bobina, c.visto, c.nuovo);
+        LinearLayout r = scheda(corretta); r.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); Runnable via = () -> { d.correzione = null; ignora = SystemClock.elapsedRealtime() + 600; mostra(); }; Button b;
+        switch (c.stato()) {
+            case ATTESA: r.addView(scritta(cambio, 16, testo, true)); r.addView(scritta("Non ancora salvata: la mando al dispositivo fra 10 secondi.", 14, tenue, false)); b = bottone("Annulla", false); contorno(b); r.addView(b); b.setOnClickListener(v -> { if (c.annulla()) via.run(); else Toast.makeText(this, "Troppo tardi: è già partita", Toast.LENGTH_LONG).show(); }); break;
+            case INVIO: r.addView(scritta(cambio, 16, testo, true)); r.addView(scritta("La sto salvando sul dispositivo…", 14, tenue, false)); break;
+            case SALVATA: r.addView(scritta("Salvata. " + cambio, 16, accento, true)); orologio.postDelayed(() -> { if (d.correzione == c) { d.correzione = null; mostra(); } }, 8000); break;
+            case CAMBIATA: r.addView(scritta("Non salvata: il peso di " + c.bobina + " è cambiato", 16, avviso, true)); r.addView(scritta("Intanto è passato da " + Correzione.g(c.visto) + " a " + Correzione.g(c.ora()) + ", di solito per una stampa appena tolta. Vuoi ancora portarlo a " + Correzione.g(c.nuovo) + "?", 14, testo, false));
+                if (Correzione.due(c.ora()) == c.nuovo) { via.run(); return; } dueTasti(r, "Sì, porta a " + Correzione.g(c.nuovo), v -> correggi(new Correzione(c.bobina, c.nome, c.ora(), c.nuovo, 0)), "No, lascia " + Correzione.g(c.ora()), v -> via.run()); break;
+            default: r.addView(scritta("Non risulta salvata. " + cambio, 16, avviso, true)); r.addView(scritta(c.motivo(), 14, testo, false)); if (c.riprovabile()) dueTasti(r, "Riprova", v -> correggi(c), "Lascia perdere", v -> via.run()); else { b = bottone("Ho capito", false); contorno(b); r.addView(b); b.setOnClickListener(v -> via.run()); }
+        }
+    }
+
+    /** Lo stesso in una riga, per chi ha corretto dalla prima pagina. */
+    private void casaCorretta(Correzione c) {
+        casaCorrezione.setVisibility(c == null ? View.GONE : View.VISIBLE); if (c == null) return; String cambio = Correzione.riepilogo(c.bobina, c.visto, c.nuovo); Correzione.Stato s = c.stato(); boolean male = s == Correzione.Stato.CAMBIATA || s == Correzione.Stato.NON_SALVATA;
+        scrivi(casaCorretta, s == Correzione.Stato.ATTESA ? cambio + ", fra 10 secondi" : s == Correzione.Stato.INVIO ? cambio + ", la sto salvando…" : s == Correzione.Stato.SALVATA ? "Salvata. " + cambio : s == Correzione.Stato.CAMBIATA ? "Non salvata: il peso di " + c.bobina + " è cambiato" : "Non risulta salvata. " + cambio);
+        casaCorretta.setTextColor(male ? Lontano.ROSSO : s == Correzione.Stato.SALVATA ? Lontano.VERDE : Lontano.CHIARO); casaTasto.setVisibility(male || s == Correzione.Stato.ATTESA ? View.VISIBLE : View.GONE); casaTasto.setText(male ? "Apri" : "Annulla");
+        casaTasto.setOnClickListener(v -> { if (male) { vai(MAGAZZINO); ((ScrollView) ((ViewGroup) pagine[MAGAZZINO]).getChildAt(0)).scrollTo(0, 0); } else if (c.annulla()) { d.correzione = null; mostra(); } else Toast.makeText(this, "Troppo tardi: è già partita", Toast.LENGTH_LONG).show(); });
+    }
+
     /** Una scheda per ogni stampa con pausa: grammi di ogni tratto e bobina da scegliere. */
     private void domande() {
         JSONObject tutto = d.domande(); if (tutto.toString().equals(domandeMostrate)) return; String aperte = String.valueOf(tutto.optJSONArray("domande")); int sospese = tutto.optJSONArray("sospese").length();
@@ -437,10 +529,10 @@ public class Principale extends Activity {
         for (int i = 0; i < q.length(); i++) scheda(q.optJSONObject(i), b == null ? new JSONArray() : b);
     }
 
-    /** Risposta appena confermata: per dieci secondi non parte e si puo' ritirare. */
+    /** Risposta appena confermata: per dieci secondi, o un minuto da Telegram, non parte e si puo' ritirare. */
     private void registrata(JSONObject x, JSONArray bobine) {
         String id = x.optString("id"); JSONArray r = x.optJSONArray("risposta"); LinearLayout c = scheda(domande); c.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); boolean no = x.optBoolean("interrotta") && Domande.niente(r); c.addView(scritta((no ? "Grammi non tolti: " : r.length() == 1 ? "Bobina registrata: " : "Bobine registrate: ") + x.optString("nome"), 16, testo, true)); StringBuilder t = new StringBuilder();
-        for (int i = 0; i < r.length(); i++) { JSONObject b = trova(r.optString(i), bobine); t.append(i > 0 ? ", poi " : "").append(b == null ? "Non in magazzino" : b.optString("nome") + " (" + b.optString("id") + ")"); } c.addView(scritta(no ? "Registro la risposta fra 10 secondi." : t + (r.length() == 1 ? ". La invio fra 10 secondi." : ". Le invio fra 10 secondi."), 14, tenue, false));
+        for (int i = 0; i < r.length(); i++) { JSONObject b = trova(r.optString(i), bobine); t.append(i > 0 ? ", poi " : "").append(b == null ? "Non in magazzino" : b.optString("nome") + " (" + b.optString("id") + ")"); } boolean tg = x.optString("fonte").equals("telegram"); String fra = tg ? " entro un minuto." : " fra 10 secondi."; c.addView(scritta((no ? "" : t + ". ") + (tg ? "Hai risposto da Telegram. " : "") + (no ? "Registro la risposta" : r.length() == 1 ? "La invio" : "Le invio") + fra, 14, tenue, false));
         Button b = bottone("Annulla", false); contorno(b); c.addView(b); b.setOnClickListener(v -> {
             JSONArray y = d.registro.annulla(id); if (y == null) Toast.makeText(this, "Troppo tardi: la risposta è già registrata", Toast.LENGTH_LONG).show(); else if (!no) { String[] s = new String[y.length()]; for (int i = 0; i < s.length; i++) s[i] = y.optString(i); scelte.put(id, s); } if (y != null) Servizio.avvia(this, "telegram");
             ignora = SystemClock.elapsedRealtime() + 600; mostra(); });
@@ -475,9 +567,10 @@ public class Principale extends Activity {
     }
     private static final Set<String> dettoSi = new HashSet<>(); // interrotte di cui si stanno scegliendo le bobine
     /** Due pulsanti affiancati della stessa misura: nessuna delle due risposte e' nascosta. */
-    private void siNo(LinearLayout c, String testoSi, View.OnClickListener si, View.OnClickListener no) {
+    private void siNo(LinearLayout c, String testoSi, View.OnClickListener si, View.OnClickListener no) { dueTasti(c, testoSi, si, "No, non togliere", no); }
+    private void dueTasti(LinearLayout c, String testoSi, View.OnClickListener si, String testoNo, View.OnClickListener no) {
         LinearLayout l = new LinearLayout(this); l.setBaselineAligned(false); LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-1, -2); q.topMargin = 16 * px; c.addView(l, q);
-        for (int i = 0; i < 2; i++) { Button b = bottone(i == 0 ? testoSi : "No, non togliere", i == 0); if (i == 1) contorno(b); b.setOnClickListener(i == 0 ? si : no); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); if (i == 1) p.setMarginStart(16 * px); l.addView(b, p); }
+        for (int i = 0; i < 2; i++) { Button b = bottone(i == 0 ? testoSi : testoNo, i == 0); if (i == 1) contorno(b); b.setOnClickListener(i == 0 ? si : no); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1); if (i == 1) p.setMarginStart(16 * px); l.addView(b, p); }
     }
 
     /** Griglia di bobine disegnate con il loro colore e quanto resta. */
@@ -510,7 +603,7 @@ public class Principale extends Activity {
     }
     private static JSONObject trova(String id, JSONArray bobine) { for (int i = 0; i < bobine.length(); i++) if (bobine.optJSONObject(i).optString("id").equals(id)) return bobine.optJSONObject(i); return null; }
     private Bobina bobina(JSONObject x) {
-        if (x == null) return new Bobina("", 0, tenue, scheda); double resto = x.optDouble("resto", 0); return new Bobina(x.optString("colore"), resto / Math.max(1, Math.max(resto, x.optDouble("totale", 1000))), tenue, scheda);
+        float dp = getResources().getDisplayMetrics().density; if (x == null) return new Bobina(null, 0, dp); double resto = x.optDouble("resto", 0); return new Bobina(x.optString("colore"), resto / Math.max(1, Math.max(resto, x.optDouble("totale", 1000))), dp);
     }
     private void disegno(LinearLayout l, JSONObject x, int lato) {
         ImageView m = new ImageView(this); m.setImageDrawable(bobina(x)); m.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(lato * px, lato * px); p.setMarginEnd(10 * px); l.addView(m, p);
@@ -540,6 +633,8 @@ public class Principale extends Activity {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setGravity(Gravity.CENTER); l.setMinimumHeight(56 * px); l.setOnClickListener(c); l.setFocusable(true); l.setContentDescription(nome);
         ImageView i = new ImageView(this); i.setImageResource(icona); l.addView(i, new LinearLayout.LayoutParams(24 * px, 24 * px)); TextView t = scritta(nome, 12, tenue, false); t.setMaxLines(1); t.setGravity(Gravity.CENTER); t.setPadding(0, 4 * px, 0, 0); l.addView(t); return l;
     }
+    /** Il nome resta per i lettori di schermo. */
+    private View soloIcona(View v) { ImageView i = (ImageView) ((ViewGroup) v).getChildAt(0); i.getLayoutParams().width = i.getLayoutParams().height = 26 * px; ((ViewGroup) v).getChildAt(1).setVisibility(View.GONE); return v; }
     /** Colonna che scorre da sola, con la larghezza data in proporzione. */
     private LinearLayout colonna(LinearLayout r, int peso) {
         ScrollView s = new ScrollView(this); s.setVerticalScrollBarEnabled(false); LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setPadding(0, 0, 0, 12 * px); s.addView(l);
@@ -549,10 +644,6 @@ public class Principale extends Activity {
     private TextView collegamento(LinearLayout c, String nome) {
         LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); l.addView(scritta(nome, 14, tenue, false)); TextView t = scritta("", 14, testo, true); t.setGravity(Gravity.END); t.setMaxLines(2); t.setPadding(8 * px, 2 * px, 0, 2 * px); l.addView(t, new LinearLayout.LayoutParams(0, -2, 1)); c.addView(l); return t;
     }
-    private TextView misura(LinearLayout r, String nome) {
-        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.addView(scritta(nome, 14, tenue, false)); TextView t = scritta("", 16, testo, true); t.setFontFeatureSettings("tnum"); l.addView(t); r.addView(l, new LinearLayout.LayoutParams(0, -2, 1)); return t;
-    }
-    private TextView sotto(TextView x) { TextView t = scritta("", 14, tenue, false); ((LinearLayout) x.getParent()).addView(t); return t; }
     private void contorno(Button b) { GradientDrawable g = fondo(scheda); g.setStroke(px, tenue); b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33888888), g, null)); }
 
     private TextView scritta(String s, int sp, int colore, boolean forte) {

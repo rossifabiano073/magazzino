@@ -44,7 +44,8 @@ final class Lontano extends FrameLayout {
         setContentDescription(q.titolo + ". " + q.grande + ". " + (serve ? q.dettaglio + " " : "") + base.getText());
     }
     /** Da chiamare ogni minuto: sposta tutto di poco. */
-    void sposta() { int[] p = POSTI[(int) (System.currentTimeMillis() / 60000 % POSTI.length)]; for (View v : new View[]{generale, stampa}) { v.setTranslationX(p[0] * dp); v.setTranslationY(p[1] * dp); } }
+    static int[] posto() { return POSTI[(int) (System.currentTimeMillis() / 60000 % POSTI.length)]; }
+    void sposta() { int[] p = posto(); for (View v : new View[]{generale, stampa}) { v.setTranslationX(p[0] * dp); v.setTranslationY(p[1] * dp); } }
     /** Luminosita' della finestra: bassa di notte, altrimenti quella del telefono. */
     static float luce() { return Quadro.notte(LocalTime.now()) ? .05f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; }
 }
