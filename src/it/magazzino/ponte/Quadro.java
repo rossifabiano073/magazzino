@@ -37,6 +37,10 @@ final class Quadro {
         if (!corre) return new Quadro(false, false, false, "Sta per cominciare", nome, "In preparazione", -1, "");
         return new Quadro(false, false, scarsa != null, scarsa == null ? "In stampa" : Monitor.INSUFFICIENTE, scarsa == null ? nome : scarsa, tempo, pc, min > 0 ? "Finisce alle " + f.format(fine) : "");
     }
+    /** Sotto il tempo in grande: dice che e' quello che manca. Vuoto se in grande c'e' altro. */
+    String rimane() { return pausa || vecchio || !grande.endsWith(" min") ? "" : grande.equals("1 min") ? "rimanente" : "rimanenti"; }
+    /** "Strato 9 di 12", vuoto se non si sta stampando o la stampante non lo dice. */
+    static String strato(JSONObject v) { int n = v.optInt("total_layer_num"); return v.optString("gcode_state").equals("RUNNING") && n > 0 ? "Strato " + Math.min(n, v.optInt("layer_num")) + " di " + n : ""; }
     static String durata(int min) { return (min >= 60 ? min / 60 + " h " : "") + min % 60 + " min"; }
 
     // ---- Pausa e bobina in uso
@@ -50,6 +54,12 @@ final class Quadro {
     /** Colore che il file chiede dopo una pausa, vuoto se non lo dice o se e' lo stesso della prima bobina. */
     private static String colore(JSONObject slice, JSONObject p) {
         JSONArray f = slice.optJSONArray("filamenti"); String c = p.optString("colore"), primo = f == null || f.length() == 0 ? "" : f.optJSONObject(0).optString("colore"); return c.equalsIgnoreCase(primo) ? "" : c;
+    }
+    /** Colori del file dal basso in alto, uno per strato del vaso: cambiano dove c'e' una pausa che li cambia. Vuoti se il file non e' stato letto. */
+    static String[] colori(JSONObject slice, int strati) {
+        String[] r = new String[strati]; JSONArray f = slice == null ? null : slice.optJSONArray("filamenti"), p = pause(slice); String c = f == null || f.length() == 0 ? "" : f.optJSONObject(0).optString("colore");
+        for (int i = 0; i < strati; i++) { String x = c; int m = -1; for (int j = 0; j < p.length(); j++) { JSONObject y = p.optJSONObject(j); int pc = y.optInt("pc", 101); if (pc <= i * 100 / strati && pc > m && !y.optString("colore").isEmpty()) { m = pc; x = y.optString("colore"); } } r[i] = x; }
+        return r;
     }
     /** L'unico filamento di quel colore in magazzino, null se manca o se ce n'e' piu' d'uno: meglio non dirlo che sbagliare. */
     private static JSONObject conColore(JSONArray magazzino, String colore) {

@@ -122,6 +122,11 @@ final class Dati {
     /** Fra la fine della stampa e "puoi spegnere". */
     boolean aspetta() { if (!attendeVia()) return false; Monitor.Stato s = monitor().stato; return s == Monitor.Stato.ATTESA || s == Monitor.Stato.ATTENZIONE; }
     boolean vistaStampa() { return Quadro.inStampa(vivo, okA1, memoria().has("corrente"), ultimoVivo, ultimoVivoOra, System.currentTimeMillis()); }
+    /** Colori del vaso nella vista di stampa; verde se non si conoscono. */
+    int[] coloriStampa() {
+        String[] s = Quadro.colori(previsto, Vaso.STRATI); int[] c = new int[s.length];
+        for (int i = 0; i < c.length; i++) try { c[i] = Vaso.visibile(android.graphics.Color.parseColor(s[i])); } catch (IllegalArgumentException | StringIndexOutOfBoundsException e) { c[i] = Lontano.VERDE; } return c;
+    }
     Quadro quadro() {
         JSONObject v = vivo, u = ultimoVivo; boolean ora = okA1 && v.has("gcode_state"); if (!ora && u != null) v = u;
         return Quadro.fai(v, ora, ultimoVivoOra, System.currentTimeMillis(), okA1 ? "" : causa, scarsa(), Quadro.daFare(previsto, v.optInt("mc_percent")), pausa().optLong("da"), java.time.ZoneId.systemDefault());

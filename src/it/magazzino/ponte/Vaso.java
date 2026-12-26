@@ -19,12 +19,22 @@ final class Vaso extends View {
     private final RectF r = new RectF(); private final Path ugello = new Path(); private final Typeface medio = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private int[] colori = {0xFF5FD39B}; private String nota = ""; private long inizio; private Bitmap fatto; private Canvas su; private int fatti; private long quale = -1;
 
-    Vaso(Context c) { super(c); setBackgroundColor(0xFF000000); setVisibility(GONE); tratto.setStyle(Paint.Style.STROKE); }
+    Vaso(Context c) { super(c); tratto.setStyle(Paint.Style.STROKE); }
 
     void mostra(boolean si) {
         if (si == (getVisibility() == VISIBLE)) return; if (si) { inizio = SystemClock.elapsedRealtime(); quale = -1; } else { fatto = null; su = null; } setVisibility(si ? VISIBLE : GONE);
     }
     void aggiorna(int[] c, String n) { if (c.length > 0 && !Arrays.equals(c, colori)) { colori = c; quale = -1; } if (!n.equals(nota)) { nota = n; invalidate(); } setContentDescription(n + ". Tocca per tornare alla prima pagina"); }
+
+    /** Nella vista di stampa il vaso e' alto quanto la percentuale vera; l'ugello gira solo per dire che si lavora. -1 = salvaschermo. */
+    private int percento = -1, modello;
+    /** @param c un colore per strato, come nel file che si sta stampando */
+    void stampa(int p, int[] c, int forma) {
+        if (percento < 0) inizio = SystemClock.elapsedRealtime(); if (!Arrays.equals(c, colori) || forma != modello || p < percento) quale = -1; if (p != percento || quale < 0) invalidate(); colori = c; modello = forma; percento = p;
+    }
+    static int forma(String nome) { return Math.floorMod(nome.hashCode(), FORME); }
+    /** Strati gia' fatti a questa percentuale: almeno uno, tutti solo alla fine. */
+    static int strati(int percento) { return percento >= 100 ? STRATI : Math.max(1, Math.min(STRATI - 1, Math.round(percento * STRATI / 100f))); }
 
     /** Raggio del vaso all'altezza h, da 0 a 1. */
     static float raggio(int forma, float h) {
@@ -39,6 +49,7 @@ final class Vaso extends View {
     private static int scuro(int c, float k) { return Color.rgb((int) (Color.red(c) * k), (int) (Color.green(c) * k), (int) (Color.blue(c) * k)); }
 
     @Override protected void onDraw(Canvas c) {
+        if (percento >= 0) { inStampa(c); return; }
         boolean mosso = ValueAnimator.areAnimatorsEnabled(); long t = SystemClock.elapsedRealtime() - inizio, n = t / DURATA, dentro = t % DURATA;
         float in = mosso ? Math.min(STRATI, (float) dentro / GIRO) : STRATI, via = !mosso ? 1 : dentro > DURATA - SFUMA ? (DURATA - dentro) / (float) SFUMA : 1;
         float w = getWidth() - getPaddingLeft() - getPaddingRight(), h = getHeight() - getPaddingTop() - getPaddingBottom(), u = Math.min(h / 360, w / 680); if (u <= 0) return; int[] p = Lontano.posto(); float dp = getResources().getDisplayMetrics().density;
@@ -48,6 +59,18 @@ final class Vaso extends View {
         LocalDateTime ora = LocalDateTime.now(); testo.setTextAlign(Paint.Align.CENTER); testo.setFontFeatureSettings("tnum"); riga(c, ORA.format(ora), tx, h / 2 + 14 * u, 92 * u, Lontano.CHIARO, medio); riga(c, GIORNO.format(ora), tx, h / 2 + 50 * u, 20 * u, Lontano.TENUE, Typeface.DEFAULT);
         float y = h / 2 + 128 * u; for (String s : nota.split("\n")) { riga(c, s, tx, y, 16 * u, Lontano.TENUE, Typeface.DEFAULT); y += 22 * u; }
         if (isShown()) postInvalidateDelayed(!mosso || in >= STRATI && via >= 1 ? 1000 : PASSO);
+    }
+    private void inStampa(Canvas c) {
+        float w = getWidth(), h = getHeight(), u = Math.min(h / 310, w / 264); if (u <= 0) return; boolean mosso = ValueAnimator.areAnimatorsEnabled(), finita = percento >= 100; int n = strati(percento); float base = h / 2 + 120 * u;
+        vaso(c, modello, 0, n, w / 2, base, u, 1); if (finita) return;
+        float giro = mosso ? (SystemClock.elapsedRealtime() - inizio) % GIRO * 360f / GIRO : 0, mx = 160 * u, giu = mx * 2 - 40 * u, a = (float) Math.toRadians(90 + giro), q = raggio(modello, (n - 1f) / STRATI) * u;
+        c.save(); c.translate(w / 2 - mx, base - giu); if (mosso) scia(c, giro, mx, giu - (n - 1) * PIANO * u, q, u); ugello(c, mx + q * (float) Math.cos(a), giu - (n - 1) * PIANO * u + q * .19f * (float) Math.sin(a), u); c.restore();
+        if (mosso && isShown()) postInvalidateDelayed(PASSO);
+    }
+    /** Il filo appena steso e' ancora caldo: si spegne dietro all'ugello. */
+    private void scia(Canvas c, float giro, float mx, float y, float q, float u) {
+        r.set(mx - q, y - q * .19f, mx + q, y + q * .19f); tratto.setShader(null); tratto.setStrokeWidth(3 * u);
+        for (int i = 0; i < 6; i++) { tratto.setColor((200 - i * 32) << 24 | 0xFFD9A8); c.drawArc(r, 90 + giro - (i + 1) * 12, 12, false, tratto); }
     }
     private void riga(Canvas c, String s, float x, float y, float g, int colore, Typeface f) { testo.setTypeface(f); testo.setTextSize(g); testo.setColor(colore); c.drawText(s, x, y, testo); }
 
@@ -59,7 +82,7 @@ final class Vaso extends View {
         }
         for (; fatti < interi; fatti++) strato(su, forma, n, fatti, 360, mx, giu, u);
         copia.setAlpha(Math.round(255 * via)); c.save(); c.translate(cx - mx, base - giu); c.drawBitmap(fatto, 0, 0, copia);
-        if (interi < STRATI) {
+        if (percento < 0 && interi < STRATI) {
             float giro = (in - interi) * 360, q = raggio(forma, (float) interi / STRATI) * u, a = (float) Math.toRadians(90 + giro), x = mx + q * (float) Math.cos(a), y = giu - interi * PIANO * u + q * .19f * (float) Math.sin(a);
             strato(c, forma, n, interi, giro, mx, giu, u); ugello(c, x, y, u);
         }
@@ -67,7 +90,7 @@ final class Vaso extends View {
     }
     private static final float PIANO = 4.6f;
     private void strato(Canvas c, int forma, long n, int i, float giro, float mx, float giu, float u) {
-        float h = (float) i / STRATI, q = raggio(forma, h) * u, y = giu - i * PIANO * u; int k = colori[(int) ((n + (h > .55f ? 1 : 0)) % colori.length)]; if (i % 2 == 1) k = scuro(k, .86f);
+        float h = (float) i / STRATI, q = raggio(forma, h) * u, y = giu - i * PIANO * u; int k = percento >= 0 ? colori[Math.min(i, colori.length - 1)] : colori[(int) ((n + (h > .55f ? 1 : 0)) % colori.length)]; if (i % 2 == 1) k = scuro(k, .86f);
         tratto.setShader(new LinearGradient(mx - q, 0, mx + q, 0, new int[]{scuro(k, .4f), k, scuro(k, .34f)}, new float[]{0, .36f, 1}, Shader.TileMode.CLAMP)); tratto.setStrokeWidth(4.9f * u); r.set(mx - q, y - q * .19f, mx + q, y + q * .19f); c.drawArc(r, 90, giro, false, tratto); tratto.setShader(null);
     }
     private void ugello(Canvas c, float x, float y, float u) {
