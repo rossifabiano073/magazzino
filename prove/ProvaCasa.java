@@ -14,11 +14,11 @@ public class ProvaCasa {
         JSONObject o = new JSONObject(), corre = new JSONObject("{corrente:{}}"), f = e("completed", ORA.withHour(11).withMinute(27));
         d("ferma e fredda", c(vivo("FINISH", 25), true, o, "", f), "Pronta", "", "supporto_mensola, finita alle 11:27", false);
         d("mai stampato", c(vivo("IDLE", 25), true, o, ""), "Pronta", "", "", false);
-        d("ancora calda", c(vivo("FINISH", 180), true, o, "", f), "Si raffredda", "180 °C", "supporto_mensola, finita alle 11:27", false);
+        d("ancora calda", c(vivo("FINISH", 180), true, o, "", f), "Non spegnere ancora", "Ugello a 180 °C, si può sotto i 50 °C.", "supporto_mensola, finita alle 11:27", false);
         JSONObject i = e("failed", ORA.withHour(9).withMinute(5));
         d("interrotta e fredda", c(vivo("FAILED", 25), true, o, "", i), "Interrotta al 32%", "", "supporto_mensola, puoi spegnere", true);
         d("interrotta ancora calda: non dice di spegnere", c(vivo("FAILED", 180), true, o, "", i), "Interrotta al 32%", "ancora caldo", "supporto_mensola, interrotta alle 09:05", true);
-        d("non risponde: non dice spenta", c(o, false, o, "", f), "Non raggiungibile", "", "supporto_mensola, finita alle 11:27", false);
+        d("non risponde: non dice spenta", c(o, false, o, "", f), "Stampante scollegata", "", "supporto_mensola, finita alle 11:27", false);
         d("codice errato: resta la causa", c(o, false, o, Monitor.CODICE, f), Monitor.CODICE, "Access Code", "supporto_mensola, finita alle 11:27", true);
         d("telefono senza rete", c(o, false, o, Monitor.RETE, f), Monitor.RETE, "hotspot", "supporto_mensola, finita alle 11:27", true);
         d("collegamento perso in stampa: non spegnere", c(o, false, corre, "", f), "Non spegnere la stampante", "Ho perso il collegamento", "supporto_mensola, finita alle 11:27", true);
@@ -28,6 +28,13 @@ public class ProvaCasa {
         d("stampa senza nome", c(vivo("IDLE", 25), true, o, "", e("completed", ORA).put("nome", "")), "Pronta", "", "Ultima stampa finita alle 15:00", false);
         v("nessuna bobina", s(m()).isEmpty() && Casa.nessuna(m(), false).contains("raggiungibile") && Casa.nessuna(m(), true).equals("Nessuna bobina in magazzino"), 0); v("tutte nuove: nessuna aperta", s(m(1000, 1000)).isEmpty() && Casa.nessuna(m(1000), true).equals("Nessuna bobina aperta"), 0);
         v("una", s(m(1000, 550)).equals("550"), s(m(1000, 550))); v("quasi finite prima, al massimo quattro", s(m(1000, 999.7, 550, 132, 800, 20, 700)).equals("20 132 550 700"), s(m(1000, 999.7, 550, 132, 800, 20, 700))); v("le finite non contano", s(m(0, 550)).equals("550"), s(m(0, 550)));
+        java.util.List<JSONObject> l = Casa.aperte(new JSONArray("[{id:A,nome:PLA,colore:'#FFFFFF',resto:100,totale:1000},{id:B,nome:PLA,colore:'#ffffff',resto:200,totale:1000},{id:C,nome:PLA,colore:'#000000',resto:300,totale:1000}]")); v("uguali: serve il codice", Casa.doppia(l.get(0), l) && Casa.doppia(l.get(1), l) && !Casa.doppia(l.get(2), l), l);
+        JSONObject r = e("failed", ORA), n = e("incerta", ORA), q = new JSONObject("{interrotta:false}"), qi = new JSONObject("{interrotta:true}");
+        Object[][] a = {{f, false, "27 g", null, "Stampa finita. Non spegnere ancora|supporto_mensola, 27 g"}, {f, true, "27 g", null, "Puoi spegnere la stampante|supporto_mensola, 27 g"}, {f, false, "", q, "Stampa finita. Non spegnere ancora|supporto_mensola. Quali bobine hai usato?"}, {r, false, "9 g", qi, "Interrotta al 32%. Non spegnere ancora|supporto_mensola, 9 g. Togliere i grammi usati?"}, {r, true, "9 g", null, "Interrotta al 32%. Puoi spegnere|supporto_mensola, 9 g"}, {n, false, "27 g", null, "Non ho visto la fine. Non spegnere ancora|supporto_mensola"}, {n, true, "27 g", null, "Non ho visto la fine. Puoi spegnere|supporto_mensola"}};
+        for (Object[] x : a) { String t = String.join("|", Avviso.fine((JSONObject) x[0], (boolean) x[1], (String) x[2], (JSONObject) x[3])); v("notifica: " + x[4], t.equals(x[4]), t); }
+        JSONObject vuoto = new JSONObject(), corr = new JSONObject("{corrente:{}}"); JSONArray nulla = new JSONArray(); Monitor spenta = Monitor.valuta(vuoto, false, vuoto, nulla), persa = Monitor.valuta(vuoto, false, corr, nulla);
+        v("vaso: spenta e niente da dire", Casa.riposa(spenta, false, false, true, 5), spenta.titolo); v("vaso: no se collegata", !Casa.riposa(spenta, true, false, true, 90), ""); v("vaso: no se c'e' da dire", !Casa.riposa(spenta, false, true, true, 90), ""); v("vaso: no se persa in stampa", !Casa.riposa(persa, false, false, true, 90), persa.titolo);
+        v("vaso: no senza rete", !Casa.riposa(spenta.conCausa(Monitor.RETE, false), false, false, true, 90), ""); v("vaso: batteria", Casa.riposa(spenta, false, false, false, 11) && !Casa.riposa(spenta, false, false, false, 10), "");
         System.out.println(no == 0 ? "TUTTO OK" : "ERRORI: " + no); System.exit(no == 0 ? 0 : 1);
     }
 }

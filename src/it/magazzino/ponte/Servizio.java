@@ -16,7 +16,9 @@ import org.json.*;
 /** Con l'hotspot del telefono attivo, o sul Wi-Fi di casa, resta collegato alla A1, registra le stampe finite e le consegna al Mac. */
 public class Servizio extends Service {
     static final String CAMBIATO = "it.magazzino.ponte.CAMBIATO";
-    private static final String FISSO = "collegamento", STAMPE = "stampe", AVVISI = "avvisi", FERMA = "ferma";
+    private static final String FISSO = "collegamento", AVVISI = "avvisi", FERMA = "ferma", NOTTE = "notte";
+    /** Di notte le notifiche restano visibili ma non suonano: per pausa e interruzione suona Telegram. */
+    static String canale(String c) { return Quadro.notte(java.time.LocalTime.now()) ? NOTTE : c; }
     private volatile boolean stampa;
     private Dati d;
     private ConnectivityManager cm;
@@ -81,9 +83,10 @@ public class Servizio extends Service {
         sveglia = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "magazzino:stampa"); sveglia.setReferenceCounted(false);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(FISSO, "Collegamento alla stampante", NotificationManager.IMPORTANCE_LOW));
-        nm.createNotificationChannel(new NotificationChannel(STAMPE, "Stampe finite", NotificationManager.IMPORTANCE_DEFAULT));
-        nm.createNotificationChannel(new NotificationChannel(AVVISI, "Stampe da verificare e aggiornamenti", NotificationManager.IMPORTANCE_HIGH));
+        nm.deleteNotificationChannel("stampe"); // fino alla 2.8
+        nm.createNotificationChannel(new NotificationChannel(AVVISI, "Fine stampa, bobine e aggiornamenti", NotificationManager.IMPORTANCE_HIGH));
         nm.createNotificationChannel(new NotificationChannel(FERMA, "Stampa in pausa o interrotta", NotificationManager.IMPORTANCE_HIGH));
+        nm.createNotificationChannel(new NotificationChannel(NOTTE, "Avvisi di notte, senza suono", NotificationManager.IMPORTANCE_LOW));
         stampa = d.memoria().has("corrente");
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, notifica(d.statoA1), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE); else startForeground(1, notifica(d.statoA1));
         cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), ascolto);
@@ -141,11 +144,33 @@ public class Servizio extends Service {
     /** Notifica le domande nuove, toglie quelle chiuse e avvisa il filo di Telegram. */
     private synchronized void avvisaDomande() {
         NotificationManager nm = getSystemService(NotificationManager.class); Set<String> prima = d.avvisate(), ora = new HashSet<>();
-        for (JSONObject q : d.registro.aperte()) { String id = q.optString("id"); ora.add(id); if (!prima.contains(id)) nm.notify("domanda", id.hashCode(), new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica)
-                .setContentTitle(q.optBoolean("interrotta") ? "Togliere i grammi usati?" : "Quali bobine hai usato?").setContentText(q.optString("nome")).setContentIntent(apri()).setAutoCancel(true).build()); }
+        for (JSONObject q : d.registro.aperte()) { String id = q.optString("id"); ora.add(id); if (!prima.contains(id) && !delFine(q)) chiedi(q, canale(AVVISI)); }
         for (JSONObject q : d.registro.sospese()) if (prima.contains(q.optString("id"))) ora.add(q.optString("id")); // annullando torna aperta: niente secondo avviso
         for (String id : prima) if (!ora.contains(id)) nm.cancel("domanda", id.hashCode());
-        if (!prima.equals(ora)) { d.avvisate(ora); svegliaTelegram(); cambiato(); }
+        if (!prima.equals(ora)) { d.avvisate(ora); notaFine(null, false); svegliaTelegram(); cambiato(); }
+    }
+    private void chiedi(JSONObject q, String canale) {
+        getSystemService(NotificationManager.class).notify("domanda", q.optString("id").hashCode(), new Notification.Builder(this, canale).setSmallIcon(R.drawable.ic_notifica).setContentTitle(Avviso.domanda(q)).setContentText(q.optString("nome")).setContentIntent(apri()).setAutoCancel(true).build());
+    }
+    /** La domanda riguarda la stampa della notifica di fine: la dice gia' quella. */
+    private boolean delFine(JSONObject q) { String ev = q.optString("ev"); return !ev.isEmpty() && d.notaFine().startsWith(ev + " ") && fineVisibile(); }
+    private boolean fineVisibile() { for (android.service.notification.StatusBarNotification n : getSystemService(NotificationManager.class).getActiveNotifications()) if ("fine".equals(n.getTag())) return true; return false; }
+    /**
+     * L'unica notifica di fine stampa: prima "Non spegnere ancora", poi "Puoi spegnere". Suona quando compare e quando si puo' spegnere, il resto la aggiorna
+     * in silenzio; se e' stata tolta non ritorna. @param e la stampa, null per aggiornare quella mostrata
+     */
+    private synchronized void notaFine(JSONObject e, boolean via) {
+        String k = d.notaFine(); if (e == null) { for (JSONObject x : lista(d.ultime())) if (!x.optString("id").isEmpty() && k.startsWith(x.optString("id") + " ")) e = x; if (e == null) return; }
+        String id = e.optString("id"); via |= k.equals(id + " via"); String ora = id + (via ? " via" : " fine"); boolean nuova = !ora.equals(k); if (!nuova && !fineVisibile()) return;
+        JSONObject q = null; for (JSONObject x : d.registro.aperte()) if (id.equals(x.optString("ev"))) q = x;
+        String[] t = Avviso.fine(e, via, Dati.circa(e), q); if (nuova) d.notaFine(ora);
+        getSystemService(NotificationManager.class).notify("fine", 3, new Notification.Builder(this, canale(e.optString("stato").equals("failed") ? FERMA : AVVISI)).setSmallIcon(R.drawable.ic_notifica).setContentTitle(t[0]).setContentText(t[1]).setStyle(new Notification.BigTextStyle().bigText(t[1])).setOnlyAlertOnce(!nuova).setContentIntent(apri()).setAutoCancel(true).build());
+        if (q != null) getSystemService(NotificationManager.class).cancel("domanda", q.optString("id").hashCode());
+    }
+    private static List<JSONObject> lista(JSONArray a) { List<JSONObject> l = new ArrayList<>(); for (int i = 0; i < a.length(); i++) l.add(a.optJSONObject(i)); return l; }
+    /** Comincia un'altra stampa: la notifica di quella prima non serve piu', la sua domanda si'. */
+    private void viaFine() {
+        for (JSONObject q : d.registro.aperte()) if (delFine(q)) chiedi(q, NOTTE); getSystemService(NotificationManager.class).cancel("fine", 3);
     }
     /** In un filo suo: quello delle domande puo' essere in ascolto o riposare per ore. */
     private void provaTelegram() {
@@ -159,7 +184,9 @@ public class Servizio extends Service {
             try { if (d.telegram.abbinato() && !stampa && d.inAttesaDiBobine()) sveglia.acquire(70000); attesa = d.telegram.giro(); }
             catch (Telegram.Errore e) { esito = e.getMessage() + "."; attesa = Math.max(60, e.dopo) * 1000L; }
             catch (Exception e) { esito = "Telegram non raggiungibile: riprovo da solo."; attesa = 60000; }
-            boolean cambio = !esito.equals(d.esitoTelegram); d.esitoTelegram = esito; int aperte = d.registro.aperte().size() + d.registro.sospese().size();
+            boolean cambio = !esito.equals(d.esitoTelegram); d.esitoTelegram = esito;
+            if (esito.isEmpty()) d.telegramGiuDa = 0; else if (d.telegramGiuDa == 0) { d.telegramGiuDa = SystemClock.elapsedRealtime(); try { comandi.schedule(this::cambiato, Dati.ZITTO + 500, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } }
+            int aperte = d.registro.aperte().size() + d.registro.sospese().size();
             if (cambio || aperte != d.avvisate().size() || !d.telegram.abbinato()) { boolean nuova = aperte != d.avvisate().size() && d.registro.inAttesa(); avvisaDomande(); cambiato(); if (nuova) consegna(true); }
             synchronized (codaTelegram) { try { if (!chiamatoTelegram && attesa > 0) codaTelegram.wait(attesa); } catch (InterruptedException e) { return; } chiamatoTelegram = false; }
         }
@@ -214,7 +241,7 @@ public class Servizio extends Service {
                         p = p.optJSONObject("print"); if (p == null) { if (c != null && c.riuscito(d.vivo)) chiudi(c, ""); continue; }
                         String prima = t.memoria().toString();
                         List<JSONObject> finite = t.aggiorna(p, Instant.now());
-                        for (JSONObject e : finite) { e.put("stampante", d.a1("seriale")).put("da", d.telefono()); d.accoda(e); d.mostra(e, "In attesa del dispositivo"); if (e.optString("stato").equals("failed") && !chiesta(Comandi.FERMA, Comandi.lavoro(t.stato()))) interrotta(e); }
+                        for (JSONObject e : finite) { e.put("stampante", d.a1("seriale")).put("da", d.telefono()); d.accoda(e); d.mostra(e, Dati.DA_TOGLIERE); if (e.optString("stato").equals("failed") && !chiesta(Comandi.FERMA, Comandi.lavoro(t.stato()))) interrotta(e); }
                         if (!prima.equals(t.memoria().toString())) d.memoria(t.memoria());
                         stampa = t.inStampa() || t.memoria().has("corrente");
                         if (t.inStampa()) { sveglia.acquire(10 * 60000L); accendi(); d.ultimaAttiva = SystemClock.elapsedRealtime(); } // solo mentre stampa
@@ -248,12 +275,12 @@ public class Servizio extends Service {
         int pc = v.optInt("mc_percent"); if (x.optString("chiave").equals(k) && Math.abs(x.optInt("pc") - pc) <= 2) return;
         d.pausa(new JSONObject().put("chiave", k).put("pc", pc).put("da", prima.optString("gcode_state").equals("RUNNING") ? System.currentTimeMillis() : 0)); if (mia) return;
         String nome = v.optString("subtask_name"), fare = Quadro.daFare(d.previsto, pc); illumina();
-        if (!Quadro.notte(java.time.LocalTime.now())) nm.notify("pausa", 5, new Notification.Builder(this, FERMA).setSmallIcon(R.drawable.ic_notifica).setContentTitle("Stampa in pausa").setContentText(fare).setStyle(new Notification.BigTextStyle().bigText(fare + "\n" + nome)).setContentIntent(apri()).setAutoCancel(true).build());
+        if (!Quadro.notte(java.time.LocalTime.now())) nm.notify("pausa", 5, new Notification.Builder(this, canale(FERMA)).setSmallIcon(R.drawable.ic_notifica).setContentTitle("Stampa in pausa").setContentText(fare).setStyle(new Notification.BigTextStyle().bigText(fare + "\n" + nome)).setContentIntent(apri()).setAutoCancel(true).build());
         d.telegram.avvisa("pausa", "In pausa: " + nome + "\n" + fare.replace("tocca Riprendi.", "tocca Riprendi sul telefono vicino alla stampante.")); svegliaTelegram();
     }
     private void interrotta(JSONObject e) {
         String t = "Interrotta al " + e.optInt("percento") + "%", n = t + ": " + e.optString("nome"); illumina();
-        getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, FERMA).setSmallIcon(R.drawable.ic_notifica).setContentTitle(t).setContentText(e.optString("nome")).setContentIntent(apri()).setAutoCancel(true).build());
+        notaFine(e, false);
         d.telegram.ritira("pausa"); d.telegram.interrotta(e.optString("id"), n, n + "\nGuarda la stampante. Non spegnerla ancora: devo leggere i grammi."); svegliaTelegram();
     }
 
@@ -300,9 +327,8 @@ public class Servizio extends Service {
                 catch (IOException x) { android.util.Log.i("Magazzino", "slice: " + x); Thread.sleep(4000); }
             }
             boolean prima = !e.optBoolean("tentato"); e.put("tentato", true).put("letture", Math.min(Monitor.PROVE, e.optInt("letture") + 1));
-            if (new File(d.coda, e.optString("id") + ".json").exists()) { d.accoda(e); d.mostra(e, "In attesa del dispositivo"); }
-            if (prima || !e.isNull("slice")) getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, STAMPE).setSmallIcon(R.drawable.ic_notifica)
-                    .setContentTitle(e.optString("stato").equals("failed") ? "Interrotta: " + e.optString("nome") : e.optString("nome")).setContentText(d.grammi(e)).setOnlyAlertOnce(true).setContentIntent(apri()).setAutoCancel(true).build());
+            if (new File(d.coda, e.optString("id") + ".json").exists()) { d.accoda(e); d.mostra(e, Dati.DA_TOGLIERE); }
+            if ((prima || !e.isNull("slice")) && !stampa) notaFine(e, false);
         }
         d.raccogli(); avvisaDomande(); cambiato();
     }
@@ -319,7 +345,7 @@ public class Servizio extends Service {
             try {
                 JSONObject x = Slice.leggi(r, d.ipA1(), d.codice(), nome, gcode, new File(getCacheDir(), "previsione.3mf")); if (x == null) return;
                 d.previsto = x; String scarsa = d.scarsa(); if (scarsa != null) d.telegram.unaVolta("filamento", Comandi.lavoro(v), Monitor.INSUFFICIENTE + "\n" + nome + ": " + scarsa.substring(0, 1).toLowerCase(Locale.ITALY) + scarsa.substring(1));
-                if (scarsa != null) getSystemService(NotificationManager.class).notify("filamento", 4, new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica).setContentTitle(Monitor.INSUFFICIENTE).setContentText(scarsa).setStyle(new Notification.BigTextStyle().bigText(scarsa)).setContentIntent(apri()).setAutoCancel(true).build());
+                if (scarsa != null) getSystemService(NotificationManager.class).notify("filamento", 4, new Notification.Builder(this, canale(AVVISI)).setSmallIcon(R.drawable.ic_notifica).setContentTitle(Monitor.INSUFFICIENTE).setContentText(scarsa).setStyle(new Notification.BigTextStyle().bigText(scarsa)).setContentIntent(apri()).setAutoCancel(true).build());
                 cambiato();
             } catch (Exception e) { android.util.Log.i("Magazzino", "previsione: " + e); } finally { leggo = false; }
         }); } catch (RejectedExecutionException e) { leggo = false; }
@@ -369,8 +395,8 @@ public class Servizio extends Service {
                     JSONObject x = new JSONObject(r.http("GET", host, porta, "/esito/" + e.optString("id"), d.mac("token"), null)).optJSONObject("esito");
                     if (x == null) continue;
                     d.mostra(e.put("esito", x), e.optString("consegna")); d.registro.chiudi(e.optString("id"));
-                    if (x.optString("stato").equals("non_scalata")) getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica)
-                            .setContentTitle(e.optString("nome") + ": da verificare").setContentText(x.optString("testo")).setStyle(new Notification.BigTextStyle().bigText(x.optString("testo"))).setContentIntent(apri()).setAutoCancel(true).build());
+                    if (x.optString("stato").equals("non_scalata")) getSystemService(NotificationManager.class).notify(e.optString("id").hashCode(), new Notification.Builder(this, canale(AVVISI)).setSmallIcon(R.drawable.ic_notifica)
+                            .setContentTitle("Grammi da controllare").setContentText(e.optString("nome") + ": " + x.optString("testo")).setStyle(new Notification.BigTextStyle().bigText(e.optString("nome") + "\n" + x.optString("testo"))).setContentIntent(apri()).setAutoCancel(true).build());
                 }
                 for (JSONObject e : d.senzaColori()) { // esiti di prima: si rileggono una volta per sapere i colori delle bobine
                     if (!riletti.add(e.optString("id"))) continue; JSONObject x = new JSONObject(r.http("GET", host, porta, "/esito/" + e.optString("id"), d.mac("token"), null)).optJSONObject("esito");
@@ -393,10 +419,10 @@ public class Servizio extends Service {
     /** Cerca una versione nuova ogni 6 ore. Mai durante una stampa: l'aggiornamento chiude l'app per qualche secondo. Da solo aspetta anche le consegne. */
     private void aggiorna(boolean chiesto) {
         try {
-            if (d.stampaInCorso()) { if (chiesto) d.esitoAggiornamento("rimandato: c'è una stampa in corso"); return; }
+            if (d.stampaInCorso()) { if (chiesto) d.esitoAggiornamento("Aggiornamento rimandato: c'è una stampa in corso."); return; }
             long ora = SystemClock.elapsedRealtime(); if (!chiesto && ora < prossimaVersione) return;
             try { Aggiorna.cerca(this, d); prossimaVersione = ora + 6 * 3600000L; }
-            catch (Exception e) { prossimaVersione = ora + 30 * 60000L; android.util.Log.i("Magazzino", "versione nuova: " + e); if (chiesto) d.esitoAggiornamento("non riuscito: controlla che il telefono sia su Internet"); return; }
+            catch (Exception e) { prossimaVersione = ora + 30 * 60000L; android.util.Log.i("Magazzino", "versione nuova: " + e); if (chiesto) d.esitoAggiornamento(Aggiorna.SENZA_RETE); return; }
             if (d.nuova != null && !d.stampaInCorso() && (chiesto || d.inCoda().isEmpty() && Aggiorna.daSolo(this))) Aggiorna.daGithub(this, d);
         } finally { d.aggiorno = false; cambiato(); }
     }
@@ -410,13 +436,14 @@ public class Servizio extends Service {
     }
     private void cambiato() { sendBroadcast(new Intent(CAMBIATO).setPackage(getPackageName())); }
     /** Aggiorna il cruscotto e avvisa una volta sola quando la stampante si puo' spegnere. */
+    private boolean stampava;
     private void monitora() {
         long ora = SystemClock.elapsedRealtime(); boolean via = false;
         if (!stampa) { Monitor m = d.monitor(); if (m.interrotta && m.stato == Monitor.Stato.OK && d.contaInterrotta()) try { comandi.schedule(this::cambiato, Monitor.RESTA + 500, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { } }
-        if (stampa) { d.popup("", ""); if (!d.attendeVia()) { d.attendeVia(true); getSystemService(NotificationManager.class).cancel("spegni", 3); } }
+        if (stampa && !stampava) viaFine(); stampava = stampa;
+        if (stampa) { d.popup("", ""); if (!d.attendeVia()) { d.attendeVia(true); } }
         else if (d.attendeVia()) { Monitor m = d.monitor(); via = m.stato == Monitor.Stato.OK; if (via) {
-            JSONObject e = d.ultime().optJSONObject(0); String g = e == null ? "" : Dati.circa(e); d.popup(e == null || e.optString("nome").isEmpty() ? "Stampa" : e.optString("nome"), m.interrotta ? m.titolo + "\n" + (g.isEmpty() ? "Dati salvati. " : "Grammi salvati, " + g + ". ") + "Puoi spegnere la stampante." : ""); d.attendeVia(false); illumina(); if (e != null) finita(e, m);
-            getSystemService(NotificationManager.class).notify("spegni", 3, new Notification.Builder(this, AVVISI).setSmallIcon(R.drawable.ic_notifica).setContentTitle(m.titolo).setContentText(m.testo).setContentIntent(apri()).setAutoCancel(true).build()); } }
+            JSONObject e = d.ultime().optJSONObject(0); String g = e == null ? "" : Dati.circa(e); d.popup(e == null || e.optString("nome").isEmpty() ? "Stampa" : e.optString("nome"), m.interrotta ? m.titolo + "\n" + (g.isEmpty() ? "Dati salvati. " : "Grammi salvati, " + g + ". ") + "Puoi spegnere la stampante." : m.titolo.equals(Monitor.NON_VISTA) ? m.titolo + "\n" + m.testo : ""); d.attendeVia(false); illumina(); if (e != null) { finita(e, m); notaFine(e, true); } } }
         if (via || Principale.visibile && ora - ultimoSchermo > 1000) { ultimoSchermo = ora; cambiato(); }
     }
     /** Fine su Telegram. Se c'e' la domanda sulle bobine ha gia' avvisato quella: un suono basta. Dopo un'interruzione si dice sempre quando si puo' spegnere. */

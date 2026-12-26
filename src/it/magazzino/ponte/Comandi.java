@@ -6,7 +6,7 @@ import org.json.*;
 final class Comandi {
     static final String LUCE = "luce", VELOCITA = "velocita", PAUSA = "pausa", RIPRENDI = "riprendi", FERMA = "ferma";
     static final String[] VELOCI = {"Silenziosa", "Normale", "Sportiva", "Massima"}; // livelli 1-4 della A1
-    static final String BLOCCATO = "La stampante accetta questo comando solo dalle app di Bambu Lab.", MUTA = "Nessuna conferma dalla stampante. Controllala prima di riprovare.";
+    static final String BLOCCATO = "Comando rifiutato. Usa lo schermo della stampante o l'app di Bambu Lab.", MUTA = "Nessuna conferma dalla stampante. Controllala prima di riprovare.";
     final String azione; final int valore; private final String seq, nome; private boolean accettato;
 
     Comandi(String azione, int valore, int numero) {
@@ -50,7 +50,7 @@ final class Comandi {
             boolean mia = x.optString("sequence_id").equals(seq) && c.equals(nome);
             if (m.contains("verify failed") && (mia || c.equals(nome) || c.isEmpty())) return BLOCCATO;
             if (!mia || r.isEmpty()) continue;
-            if (r.equalsIgnoreCase("success")) accettato = true; else return "La stampante ha rifiutato il comando" + (m.isEmpty() || m.equalsIgnoreCase(r) ? "." : ": " + m);
+            if (r.equalsIgnoreCase("success")) accettato = true; else return BLOCCATO;
         }
         return null;
     }

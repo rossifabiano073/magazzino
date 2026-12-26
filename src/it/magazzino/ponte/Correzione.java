@@ -69,5 +69,8 @@ final class Correzione {
         if (due(x) > due(totale)) return "Questa bobina ne contiene al massimo " + g(totale) + ".";
         return due(x) == due(visto) ? "È già " + g(visto) + ": non c'è nulla da correggere." : null;
     }
-    static String riepilogo(String bobina, double da, double a) { return bobina + ": da " + g(da) + " a " + g(a); }
+    static String riepilogo(double da, double a) { return "Da " + g(da) + " a " + g(a); }
+    /** "PLA Basic Bianco giada, 72KZ": il codice da solo non fa accorgere di aver toccato la bobina sbagliata. */
+    String chi() { return nome.isEmpty() ? bobina : nome + ", " + bobina; }
+    String cambio() { return chi() + ": da " + g(visto) + " a " + g(nuovo); }
 }

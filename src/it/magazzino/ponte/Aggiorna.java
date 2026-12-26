@@ -31,6 +31,7 @@ public class Aggiorna extends BroadcastReceiver {
         JSONObject n = d.nuova; if (n == null) return; installa(c, d, n.optString("nome"), n.optString("sha256"), o -> scarica(n.optString("url"), o, MAX));
     }
 
+    static final String SENZA_RETE = "Aggiornamento non riuscito: controlla che il telefono sia su Internet.", RIPROVA = "Aggiornamento non riuscito. Riprova più tardi.";
     private interface Fonte { void scrivi(OutputStream o) throws IOException; }
 
     static int versione(Context c) { try { return (int) c.getPackageManager().getPackageInfo(c.getPackageName(), 0).getLongVersionCode(); } catch (PackageManager.NameNotFoundException e) { return Integer.MAX_VALUE; } }
@@ -61,19 +62,19 @@ public class Aggiorna extends BroadcastReceiver {
                 s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Aggiorna.class), PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0)).getIntentSender());
             }
             return true;
-        } catch (Exception e) { android.util.Log.w("Magazzino", "aggiornamento: " + e); d.esitoAggiornamento("alla " + nome + " non riuscito: " + (e instanceof UnknownHostException ? "Internet assente" : e.getMessage())); return false; }
+        } catch (Exception e) { android.util.Log.w("Magazzino", "aggiornamento: " + e); d.esitoAggiornamento(e instanceof UnknownHostException ? SENZA_RETE : RIPROVA); return false; }
         finally { f.delete(); }
     }
 
     @Override public void onReceive(Context c, Intent i) {
         int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         android.util.Log.i("Magazzino", "aggiornamento, esito " + s + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
-        Dati.di(c).esitoAggiornamento(s == PackageInstaller.STATUS_SUCCESS ? "" : s == PackageInstaller.STATUS_PENDING_USER_ACTION ? "in attesa della tua conferma" : "non riuscito (" + s + "): " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+        Dati.di(c).esitoAggiornamento(s == PackageInstaller.STATUS_SUCCESS ? "" : s == PackageInstaller.STATUS_PENDING_USER_ACTION ? "Aggiornamento in attesa della tua conferma." : RIPROVA);
         if (s != PackageInstaller.STATUS_PENDING_USER_ACTION) return;
         // Alcuni telefoni chiedono comunque una conferma: basta toccare la notifica.
         Intent conferma = i.getParcelableExtra(Intent.EXTRA_INTENT); if (conferma == null) return;
         if (Principale.visibile) { c.startActivity(conferma.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; }
-        c.getSystemService(NotificationManager.class).notify(2, new Notification.Builder(c, "avvisi").setSmallIcon(R.drawable.ic_notifica).setContentTitle("Aggiornamento pronto").setContentText("Tocca per installarlo")
+        c.getSystemService(NotificationManager.class).notify(2, new Notification.Builder(c, Servizio.canale("avvisi")).setSmallIcon(R.drawable.ic_notifica).setContentTitle("Aggiornamento pronto").setContentText("Tocca per installarlo: l'app si chiude per qualche secondo")
                 .setContentIntent(PendingIntent.getActivity(c, 2, conferma.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build());
     }
 }

@@ -13,7 +13,9 @@ final class Monitor {
     private Monitor(Stato s, String t, String x) { this(s, t, x, false); }
     private Monitor(Stato s, String t, String x, boolean i) { stato = s; titolo = t; testo = x; interrotta = i; }
 
-    static final String CALDA = "Salvata, aspetta il raffreddamento", CODICE = "La stampante non accetta il codice", RETE = "Telefono senza rete";
+    static final String ASPETTA = "Non spegnere ancora", NON_VISTA = "Non ho visto la fine", CODICE = "La stampante non accetta il codice", RETE = "Telefono senza rete";
+    /** In chat "qui" sarebbe Telegram: il codice della stampante si scrive solo nell'app. */
+    static String perChat(String s) { return s.replace(", poi riscrivilo qui.", ". Riscrivilo nell'app, sul telefono vicino alla stampante. Non mandarlo in chat.").replace("Apri Impostazioni e riscrivi il codice di accesso.", "Riscrivi il codice di accesso nell'app, sul telefono vicino alla stampante. Non mandarlo in chat."); }
     /** Se la stampante non risponde per un motivo che si conosce, il titolo dice quello e non da' la colpa alla stampante. */
     Monitor conCausa(String causa, boolean inCorso) {
         if (causa.isEmpty()) return this; String x = causa.equals(CODICE) ? "Leggilo sulla stampante, in Impostazioni, LAN Only Mode, Access Code, poi riscrivilo qui." : "Accendi l'hotspot di questo telefono o collega il Wi-Fi.";
@@ -85,15 +87,16 @@ final class Monitor {
         if (Tracciatore.ATTIVI.contains(s)) return s.equals("PAUSE")
                 ? new Monitor(Stato.ATTENZIONE, "Stampa in pausa", "Controlla la stampante: può servire il cambio bobina.")
                 : new Monitor(Stato.STAMPA, "Stampa in corso", "Non spegnere la stampante.");
-        if (inCorso || sospesa) return new Monitor(Stato.ATTESA, "Controllo la stampa", "Non spegnere ancora la stampante.");
+        if (inCorso || sospesa) return new Monitor(Stato.ATTESA, ASPETTA, "Controllo la stampa.");
         if (insicura != null) return insicura.optInt("letture") >= PROVE
                 ? new Monitor(Stato.ATTENZIONE, "Grammi non letti", "Lascia accesa la stampante: ci prova il dispositivo appena è raggiungibile.")
-                : new Monitor(Stato.ATTESA, "Leggo i grammi", "Non spegnere ancora la stampante.");
+                : new Monitor(Stato.ATTESA, ASPETTA, "Sto salvando i grammi.");
         double t = vivo.optDouble("nozzle_temper", Double.NaN);
         boolean freddo = t < FREDDO && vivo.optDouble("nozzle_target_temper", 0) < FREDDO;
         if (e == null) return new Monitor(Stato.FERMO, "Stampante pronta", "Nessuna stampa da salvare.");
         if (e.optString("stato").equals("failed")) return new Monitor(freddo ? Stato.OK : Stato.ATTESA, "Interrotta al " + e.optInt("percento") + "%", freddo ? "Grammi salvati. Puoi spegnere la stampante." : "Grammi salvati. Aspetta a spegnere: l'ugello è ancora caldo.", true);
-        if (!freddo) return new Monitor(Stato.ATTESA, CALDA, Double.isNaN(t) ? "Attendo la temperatura dell'ugello." : String.format(Locale.ITALY, "Ugello a %.0f °C: si può spegnere sotto i %.0f °C.", t, FREDDO));
+        if (!freddo) return new Monitor(Stato.ATTESA, ASPETTA, Double.isNaN(t) ? "Attendo la temperatura dell'ugello." : String.format(Locale.ITALY, "Ugello a %.0f °C, si può sotto i %.0f °C.", t, FREDDO));
+        if (e.optString("stato").equals("incerta")) return new Monitor(Stato.OK, NON_VISTA, "Controlla il pezzo. Puoi spegnere la stampante.");
         return new Monitor(Stato.OK, "Salvata, puoi spegnere la stampante", "Grammi conservati e ugello freddo.");
     }
 }

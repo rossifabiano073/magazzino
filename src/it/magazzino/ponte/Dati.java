@@ -9,7 +9,7 @@ import org.json.*;
 
 /** Impostazioni, coda delle stampe da consegnare e ultime stampe. Tutto resta nell'area privata dell'app. */
 final class Dati {
-    static final String CONSEGNATA = "Consegnata al dispositivo";
+    static final String CONSEGNATA = "Consegnata al dispositivo", DA_TOGLIERE = "Grammi da togliere: aspetto il dispositivo";
     private static Dati uno;
     static synchronized Dati di(Context c) { if (uno == null) uno = new Dati(c.getApplicationContext()); return uno; }
 
@@ -29,6 +29,9 @@ final class Dati {
     volatile Comandi comando; volatile String esitoComando = "";
     private final SharedPreferences p;
     final Domande registro; final Telegram telegram; volatile String esitoTelegram = "";
+    /** Da quando Telegram da' errore (orologio di sistema), 0 se funziona. Un intoppo breve non si dice. */
+    volatile long telegramGiuDa; static final long ZITTO = 10 * 60000L;
+    boolean telegramMuto() { long da = telegramGiuDa; return da > 0 && telegram.abbinato() && android.os.SystemClock.elapsedRealtime() - da >= ZITTO; }
     volatile String statoA1 = "In attesa della rete", statoMac = "Non ancora contattato";
     volatile boolean okA1, okMac;
 
@@ -60,6 +63,12 @@ final class Dati {
     /** Schermo acceso da solo durante la stampa: attivo se non lo si spegne. */
     boolean schermo() { return p.getBoolean("schermoStampa", true); }
     void schermo(boolean v) { p.edit().putBoolean("schermoStampa", v).commit(); }
+    /** Vaso animato a stampante scollegata: attivo se non lo si spegne. */
+    boolean salvaschermo() { return p.getBoolean("salvaschermo", true); }
+    void salvaschermo(boolean v) { p.edit().putBoolean("salvaschermo", v).commit(); }
+    boolean riposa(boolean inCarica, int batteria) {
+        return salvaschermo() && Casa.riposa(monitor(), okA1, !abbinata() || codice().isEmpty() || stampaInCorso() || vistaStampa() || !popup().isEmpty() || correzione != null || telegramMuto() || !registro.aperte().isEmpty(), inCarica, batteria);
+    }
     private static final long MEZZORA = 30 * 60000L;
     /** Ultimo momento (orologio di sistema) in cui la stampante stava stampando. */
     volatile long ultimaAttiva = -MEZZORA;
@@ -73,8 +82,8 @@ final class Dati {
     /** Risposta del bot a "stato", "bobine" o "stampe". */
     private String racconta(String k) {
         long ora = System.currentTimeMillis(); java.time.ZoneId z = java.time.ZoneId.systemDefault(); if (k.equals("bobine")) return Scheda.bobine(magazzino(), magazzinoOra(), ora, z); if (k.equals("stampe")) return Scheda.stampe(ultime(), ora, z, this::totale);
-        JSONObject v = vivo, u = ultimoVivo; boolean qui = okA1 && v.has("gcode_state"); if (!vistaStampa()) { Monitor m = monitor(); return m.titolo + "\n" + m.testo; }
-        if (qui) return racconta(v, ora); Quadro q = quadro(); return q.titolo + "\n" + q.dettaglio + "\n\n" + racconta(u, ultimoVivoOra);
+        JSONObject v = vivo, u = ultimoVivo; boolean qui = okA1 && v.has("gcode_state"); if (!vistaStampa()) { Monitor m = monitor(); return m.titolo + "\n" + Monitor.perChat(m.testo); }
+        if (qui) return racconta(v, ora); Quadro q = quadro(); return q.titolo + "\n" + Monitor.perChat(q.dettaglio) + "\n\n" + racconta(u, ultimoVivoOra);
     }
     /** La stampa in corso, a parole. */
     String racconta(JSONObject v, long ora) { return Scheda.inCorso(v, ora, Quadro.daFare(previsto, v.optInt("mc_percent")).replace("tocca Riprendi.", "tocca Riprendi sul telefono vicino alla stampante."), pausa().optLong("da"), scarsa(), java.time.ZoneId.systemDefault()); }
@@ -88,7 +97,7 @@ final class Dati {
     /** Stampe i cui grammi verranno tolti dopo la correzione, o vuoto. */
     String ancoraDaTogliere(String id) {
         if (stampaInCorso()) { JSONObject b = null; try { b = Quadro.bobina(previsto, vivo, magazzino(), this::nome); } catch (JSONException ignored) { } if (b == null || b.optString("id").equals(id)) return "C'è una stampa in corso: i suoi grammi verranno tolti dopo, dal peso che scrivi adesso."; }
-        if (registro.riguarda(id)) return "C'è una stampa ancora da registrare: i suoi grammi verranno tolti dopo. Se hai già pesato la bobina, rispondi prima alla domanda.";
+        if (registro.riguarda(id)) return "I grammi di una stampa sono ancora da togliere. Se hai già pesato la bobina, rispondi prima alla domanda.";
         return inCoda().isEmpty() && senzaEsito().isEmpty() ? "" : "L'ultima stampa non è ancora stata tolta: se hai già pesato la bobina, aspetta un paio di minuti.";
     }
     void magazzino(JSONArray b) { if (b == null) return; telegram.quasiFinite(Scheda.scese(magazzino(), b), attendeVia()); p.edit().putString("magazzino", b.toString()).putLong("magazzinoOra", System.currentTimeMillis()).commit(); }
@@ -110,6 +119,8 @@ final class Dati {
         JSONObject x = interrotta(); if (!id.equals(id(ultime())) || !id.equals(x.optString("id")) || Monitor.passata(x, id, System.currentTimeMillis())) return false;
         try { p.edit().putString("interrotta", x.put("tolta", true).toString()).commit(); } catch (JSONException e) { return false; } return true;
     }
+    /** Fra la fine della stampa e "puoi spegnere". */
+    boolean aspetta() { if (!attendeVia()) return false; Monitor.Stato s = monitor().stato; return s == Monitor.Stato.ATTESA || s == Monitor.Stato.ATTENZIONE; }
     boolean vistaStampa() { return Quadro.inStampa(vivo, okA1, memoria().has("corrente"), ultimoVivo, ultimoVivoOra, System.currentTimeMillis()); }
     Quadro quadro() {
         JSONObject v = vivo, u = ultimoVivo; boolean ora = okA1 && v.has("gcode_state"); if (!ora && u != null) v = u;
@@ -171,6 +182,9 @@ final class Dati {
     boolean inAttesaDiBobine() { return !registro.aperte().isEmpty() || registro.inAttesa(); }
     /** Fa nascere le domande delle stampe gia' salvate: si puo' ripetere senza creare doppioni. */
     void raccogli() { JSONArray u = ultime(); for (int i = 0; i < u.length(); i++) registro.daStampa(u.optJSONObject(i), this::nome); }
+    /** Notifica di fine stampa gia' mostrata: id della stampa, poi "fine" o "via". */
+    String notaFine() { return p.getString("notaFine", ""); }
+    void notaFine(String s) { p.edit().putString("notaFine", s).commit(); }
     Set<String> avvisate() { return new HashSet<>(p.getStringSet("avvisate", new HashSet<>())); }
     void avvisate(Set<String> v) { p.edit().putStringSet("avvisate", v).commit(); }
 
