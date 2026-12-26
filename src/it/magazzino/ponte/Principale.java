@@ -50,7 +50,8 @@ public class Principale extends Activity {
         LinearLayout r = new LinearLayout(this); r.setBackgroundColor(getColor(R.color.sfondo));
         r.setOnApplyWindowInsetsListener((v, w) -> {
             if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets i = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(i.left, i.top, i.right, i.bottom); }
-            else v.setPadding(w.getSystemWindowInsetLeft(), w.getSystemWindowInsetTop(), w.getSystemWindowInsetRight(), w.getSystemWindowInsetBottom());
+            else { DisplayCutout t = w.getDisplayCutout(); v.setPadding(Math.max(w.getSystemWindowInsetLeft(), t == null ? 0 : t.getSafeInsetLeft()), Math.max(w.getSystemWindowInsetTop(), t == null ? 0 : t.getSafeInsetTop()), Math.max(w.getSystemWindowInsetRight(), t == null ? 0 : t.getSafeInsetRight()), Math.max(w.getSystemWindowInsetBottom(), t == null ? 0 : t.getSafeInsetBottom())); }
+            lontano.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), v.getPaddingBottom()); // il nero arriva ai bordi, le scritte restano fuori dalla fotocamera
             return w;
         });
         LinearLayout menu = new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL); menu.setGravity(Gravity.CENTER_VERTICAL); menu.setPadding(8 * px, 8 * px, 0, 8 * px); r.addView(menu, new LinearLayout.LayoutParams(104 * px, -1));
@@ -58,7 +59,7 @@ public class Principale extends Activity {
         for (int i = 0; i < 4; i++) { final int k = i; menu.addView(voci[i] = voce(NOMI[i], icone[i], v -> vai(k)), new LinearLayout.LayoutParams(-1, 0, 1)); }
         FrameLayout f = new FrameLayout(this); r.addView(f, new LinearLayout.LayoutParams(0, -1, 1));
         pagine[0] = cruscotto(); pagine[1] = magazzino(); pagine[2] = storico(); pagine[3] = impostazioni(); for (View v : pagine) f.addView(v, new FrameLayout.LayoutParams(-1, -1));
-        FrameLayout tutto = new FrameLayout(this); tutto.addView(r, new FrameLayout.LayoutParams(-1, -1)); lontano = new Lontano(this); lontano.setOnClickListener(v -> vicino()); tutto.addView(lontano, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(popup(), new FrameLayout.LayoutParams(-1, -1)); setContentView(tutto);
+        FrameLayout tutto = new FrameLayout(this); tutto.addView(r, new FrameLayout.LayoutParams(-1, -1)); lontano = new Lontano(this); lontano.setOnClickListener(v -> vicino()); tutto.addView(lontano, new FrameLayout.LayoutParams(-1, -1)); tutto.addView(popup(), new FrameLayout.LayoutParams(-1, -1)); setContentView(tutto); barre(getWindow());
         if (!d.abbinata() || d.codice().isEmpty()) pagina = IMPOSTAZIONI;
         vai(pagina); schermo();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -74,7 +75,7 @@ public class Principale extends Activity {
     // ---- Vista da lontano: compare da sola dopo un minuto senza tocchi, si chiude con un tocco
 
     @Override public void onUserInteraction() { conta(); }
-    @Override public void onWindowFocusChanged(boolean si) { super.onWindowFocusChanged(si); if (si) conta(); else orologio.removeCallbacks(allontana); } // con una finestra aperta sopra non parte
+    @Override public void onWindowFocusChanged(boolean si) { super.onWindowFocusChanged(si); if (si) { barre(getWindow()); conta(); } else orologio.removeCallbacks(allontana); } // con una finestra aperta sopra non parte
     @Override public void onBackPressed() { if (popup.getVisibility() == View.VISIBLE) chiudiPopup(); else if (lontano.getVisibility() == View.VISIBLE) vicino(); else super.onBackPressed(); }
     private void conta() { orologio.removeCallbacks(allontana); orologio.postDelayed(allontana, Lontano.DOPO); }
     private void lontano() {
@@ -83,7 +84,7 @@ public class Principale extends Activity {
     }
     private void apriLontano() { // la prima volta Android mostra sopra un avviso da chiudere a mano
         d.vistaMostrata(true);
-        lontano.sposta(); lontano.setVisibility(View.VISIBLE); luce(Lontano.luce()); barre(false); mostra();
+        lontano.sposta(); lontano.setVisibility(View.VISIBLE); luce(Lontano.luce()); mostra();
     }
     // ---- "Puoi spegnere" a schermo intero, finche' non lo si tocca
 
@@ -105,12 +106,15 @@ public class Principale extends Activity {
     private void vicino() {
         if (bloccato()) { getSystemService(KeyguardManager.class).requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { vicino(); if (!d.registro.aperte().isEmpty()) vai(MAGAZZINO); } }); return; } // a telefono bloccato si vede solo la vista grande
         ignora = SystemClock.elapsedRealtime() + 800;
-        lontano.setVisibility(View.GONE); luce(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); barre(true); vai(CRUSCOTTO); conta(); }
+        lontano.setVisibility(View.GONE); luce(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE); vai(CRUSCOTTO); conta(); }
     private void luce(float l) { WindowManager.LayoutParams p = getWindow().getAttributes(); if (p.screenBrightness != l) { p.screenBrightness = l; getWindow().setAttributes(p); } }
-    @SuppressWarnings("deprecation") private void barre(boolean si) {
-        if (Build.VERSION.SDK_INT >= 30) { WindowInsetsController c = getWindow().getInsetsController(); if (c == null) return; c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); if (si) c.show(WindowInsets.Type.systemBars()); else c.hide(WindowInsets.Type.systemBars()); }
-        else getWindow().getDecorView().setSystemUiVisibility(si ? 0 : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    /** L'app occupa tutto lo schermo: le barre di Android tornano per un momento trascinando dal bordo. Vale anche per le finestre di scelta, che altrimenti le farebbero ricomparire. */
+    @SuppressWarnings("deprecation") private static void barre(Window f) {
+        if (Build.VERSION.SDK_INT >= 30) { f.getDecorView(); WindowInsetsController c = f.getInsetsController(); if (c == null) return; c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); c.hide(WindowInsets.Type.systemBars()); }
+        else f.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
+    private static AlertDialog apri(AlertDialog.Builder b) { return apri(b.create()); }
+    private static AlertDialog apri(AlertDialog a) { a.create(); barre(a.getWindow()); a.show(); return a; }
 
     @Override protected void onStop() { visibile = false; orologio.removeCallbacks(giro); orologio.removeCallbacks(allontana); Servizio.avvia(this, "controllo"); unregisterReceiver(cambi); super.onStop(); }
 
@@ -155,11 +159,11 @@ public class Principale extends Activity {
         LinearLayout l = new LinearLayout(this); l.setBackground(fondo(scheda)); l.setPadding(4 * px, 4 * px, 4 * px, 4 * px); c.addView(l);
         luce = comando(l, v -> { Boolean x = Comandi.luce(d.vivo); manda(Comandi.LUCE, x != null && x ? 0 : 1, null); });
         velocita = comando(l, v -> { String k = Comandi.lavoro(d.vivo); int ora = d.vivo.optInt("spd_lvl");
-            new AlertDialog.Builder(this).setTitle("Velocità di stampa").setSingleChoiceItems(Comandi.VELOCI, ora - 1, (a, i) -> { a.dismiss(); if (i + 1 != ora) manda(Comandi.VELOCITA, i + 1, k); }).setNegativeButton("Annulla", null).show(); });
+            apri(new AlertDialog.Builder(this).setTitle("Velocità di stampa").setSingleChoiceItems(Comandi.VELOCI, ora - 1, (a, i) -> { a.dismiss(); if (i + 1 != ora) manda(Comandi.VELOCITA, i + 1, k); }).setNegativeButton("Annulla", null)); });
         pausa = comando(l, v -> { String k = Comandi.lavoro(d.vivo); if (!d.vivo.optString("gcode_state").equals("PAUSE")) { manda(Comandi.PAUSA, 0, k); return; }
-            new AlertDialog.Builder(this).setTitle("Riprendere la stampa?").setMessage("La stampante si muove subito. Controlla che la bobina sia pronta e che nessuno abbia le mani vicino.").setPositiveButton("Riprendi", (a, i) -> manda(Comandi.RIPRENDI, 0, k)).setNegativeButton("Annulla", null).show(); });
+            apri(new AlertDialog.Builder(this).setTitle("Riprendere la stampa?").setMessage("La stampante si muove subito. Controlla che la bobina sia pronta e che nessuno abbia le mani vicino.").setPositiveButton("Riprendi", (a, i) -> manda(Comandi.RIPRENDI, 0, k)).setNegativeButton("Annulla", null)); });
         ferma = comando(l, v -> { String k = Comandi.lavoro(d.vivo), n = d.vivo.optString("subtask_name");
-            AlertDialog a = new AlertDialog.Builder(this).setTitle("Fermare la stampa?").setMessage((n.isEmpty() ? "La stampa" : "\u201c" + n + "\u201d") + " si interrompe e non si può riprendere.").setPositiveButton("Ferma la stampa", (x, i) -> manda(Comandi.FERMA, 0, k)).setNegativeButton("Continua a stampare", null).show(); a.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(avviso); });
+            AlertDialog a = apri(new AlertDialog.Builder(this).setTitle("Fermare la stampa?").setMessage((n.isEmpty() ? "La stampa" : "\u201c" + n + "\u201d") + " si interrompe e non si può riprendere.").setPositiveButton("Ferma la stampa", (x, i) -> manda(Comandi.FERMA, 0, k)).setNegativeButton("Continua a stampare", null)); a.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(avviso); });
     }
     /** Icona con la scritta sotto, come le voci del menu. */
     private View comando(LinearLayout l, View.OnClickListener c) {
@@ -394,7 +398,7 @@ public class Principale extends Activity {
             if (scelta || y.equals(prima)) { TextView e = scritta(scelta ? "Scelta" : "Come prima", 14, accento, true); e.setGravity(Gravity.CENTER); c.addView(e); }
             c.setContentDescription(nome(y, bobine) + (scelta ? ", scelta" : y.equals(prima) ? ", come prima" : "")); c.setOnClickListener(v -> { fatto.accept(y); a.dismiss(); }); riga.addView(c, p);
         }
-        a.show(); a.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * .92), -1);
+        apri(a).getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * .92), -1);
     }
     private void mostraScelta(Button b, String id, JSONArray bobine) {
         b.setText(nome(id, bobine)); Bobina m = id == null ? null : bobina(trova(id, bobine)); if (m != null) m.setBounds(0, 0, 40 * px, 40 * px); b.setCompoundDrawablesRelative(m, null, null, null); b.setCompoundDrawablePadding(12 * px);
