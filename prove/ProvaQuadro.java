@@ -9,6 +9,9 @@ public class ProvaQuadro {
     static String t(Quadro q) { return q.titolo + "|" + q.dettaglio + "|" + q.grande + "|" + q.percento + "|" + q.sotto; }
     static void e(String t, Quadro q, String a) { v(t, t(q).equals(a), t(q)); }
     public static void main(String[] z) throws Exception {
+        { ZoneId roma = ZoneId.of("Europe/Rome"); long h = 3600000L;
+          v("alle 7: di sera, dopo mezzanotte, un minuto prima", Quadro.allaMattina(ZonedDateTime.of(2026, 12, 27, 22, 0, 0, 0, roma)) == 9 * h && Quadro.allaMattina(ZonedDateTime.of(2026, 12, 28, 3, 0, 0, 0, roma)) == 4 * h && Quadro.allaMattina(ZonedDateTime.of(2026, 12, 28, 6, 59, 0, 0, roma)) == 60000, "");
+          v("alle 7 anche quando cambia l'ora", Quadro.allaMattina(ZonedDateTime.of(2027, 3, 27, 22, 0, 0, 0, roma)) == 8 * h && Quadro.allaMattina(ZonedDateTime.of(2027, 10, 30, 22, 0, 0, 0, roma)) == 10 * h, ""); }
         v("notte dalle 22 alle 7", Quadro.notte(LocalTime.of(22, 0)) && Quadro.notte(LocalTime.of(3, 0)) && Quadro.notte(LocalTime.of(6, 59)) && !Quadro.notte(LocalTime.of(7, 0)) && !Quadro.notte(LocalTime.of(21, 59)), "");
         e("in stampa: tempo in grande", q(s("RUNNING", 63, 74), true, ORA, "", null, 0), "In stampa|vaso|1 h 14 min|63%|Finisce alle 21:58");
         e("senza tempo: percentuale in grande", q(s("RUNNING", 63, 0), true, ORA, "", null, 0), "In stampa|vaso|63%|63%|");

@@ -9,6 +9,8 @@ import org.json.*;
 
 /** Impostazioni, coda delle stampe da consegnare e ultime stampe. Tutto resta nell'area privata dell'app. */
 final class Dati {
+    private static final long DA_SOLO = 10000;
+
     static final String CONSEGNATA = "Consegnata al dispositivo", DA_TOGLIERE = "Grammi da togliere: aspetto il dispositivo";
     private static Dati uno;
     static synchronized Dati di(Context c) { if (uno == null) uno = new Dati(c.getApplicationContext()); return uno; }
@@ -66,6 +68,16 @@ final class Dati {
     /** Vaso animato quando non si stampa: attivo se non lo si spegne. */
     boolean salvaschermo() { return p.getBoolean("salvaschermo", true); }
     void salvaschermo(boolean v) { p.edit().putBoolean("salvaschermo", v).commit(); }
+    /** Di notte, quando non si stampa, lo schermo si lascia spegnere. Vale con il salvaschermo: senza, si spegne gia' da solo. */
+    boolean notteSpenta() { return p.getBoolean("notteSpenta", true); }
+    void notteSpenta(boolean v) { p.edit().putBoolean("notteSpenta", v).commit(); }
+    boolean spegneOra() { return salvaschermo() && notteSpenta() && Quadro.notte(java.time.LocalTime.now()); }
+    /** Lo schermo si e' riacceso da solo perche' e' finita la notte: si torna al vaso. */
+    volatile long mattina = -DA_SOLO;
+    boolean riposa(android.content.Context c) {
+        android.content.Intent b = c.registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        return b != null && riposa(b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0, 100 * b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) / Math.max(1, b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)));
+    }
     boolean riposa(boolean inCarica, int batteria) {
         return salvaschermo() && Casa.riposa(monitor(), okA1, !abbinata() || codice().isEmpty() || stampaInCorso() || vistaStampa() || !popup().isEmpty() || correzione != null || telegramMuto() || !registro.aperte().isEmpty(), inCarica, batteria);
     }
@@ -73,7 +85,9 @@ final class Dati {
     /** Ultimo momento (orologio di sistema) in cui la stampante stava stampando. */
     volatile long ultimaAttiva = -MEZZORA;
     /** Lo schermo si e' acceso da solo: si apre la vista grande. */
-    volatile boolean accesoDaSolo;
+    volatile long accesoDaSolo = -DA_SOLO;
+    /** Accendendosi, Android puo' far ripartire la schermata piu' volte: per questo tempo non e' stato nessuno a svegliarla. */
+    static boolean daSolo(long quando) { return android.os.SystemClock.elapsedRealtime() - quando < DA_SOLO; }
     /** Durante la stampa, e dopo la fine finche' la stampante e' accesa, al massimo per mezz'ora: serve a leggere "puoi spegnere". */
     boolean tieniAcceso() { return schermo() && android.os.SystemClock.elapsedRealtime() - ultimaAttiva < MEZZORA && monitor().stato != Monitor.Stato.FERMO; }
     String ipA1() { return p.getString("ipA1", a1("ip")); }

@@ -27,7 +27,7 @@ public class Principale extends Activity {
     private final View[] pagine = new View[4], voci = new View[4];
     private TextView casaTitolo, casaTesto, casaUltima, casaVuota, casaCollegamenti, gTelegram, casaCorretta, popupTitolo, popupTesto, popupChiudi, a1, mac, daFareTesto, vuoto, contoBobine, esitoAbbina, versione, nuovaTesto;
     private Button casaTasto; private LinearLayout casaBobine, casaCorrezione, casaMisure, menu; private Fila fila; private String casaMostrata = "\n";
-    private boolean riposo, foglioSospeso; private int primaDelRiposo;
+    private boolean riposo, foglioSospeso, sblocca; private int primaDelRiposo;
     private EditText codice, ipA1, ipMac, codiceMac;
     private LinearLayout elenco, domande, daFare, bobine;
     private static final Map<String, String[]> scelte = new HashMap<>(); // bobine toccate ma non ancora confermate
@@ -78,9 +78,12 @@ public class Principale extends Activity {
     @Override protected void onStart() {
         super.onStart(); visibile = true; IntentFilter f = new IntentFilter(Servizio.CAMBIATO);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(cambi, f, RECEIVER_NOT_EXPORTED); else registerReceiver(cambi, f);
-        if (bloccato() || d.accesoDaSolo) apriLontano(); d.accesoDaSolo = false; nuova.riprendi(); vista(true); orologio.post(giro);
+        boolean solo = Dati.daSolo(d.accesoDaSolo), mattina = Dati.daSolo(d.mattina);
+        if (mattina && !solo) { lontano.setVisibility(View.GONE); riposa(); }
+        else { sveglia(); if (solo || bloccato()) apriLontano(); sblocca = !solo && bloccato() && !d.vistaStampa(); }
+        nuova.riprendi(); vista(true); orologio.post(giro);
     }
-    @Override protected void onResume() { super.onResume(); mostra(); }
+    @Override protected void onResume() { super.onResume(); mostra(); if (sblocca) { sblocca = false; vicino(); } }
     // ---- Vista da lontano: compare da sola dopo un minuto senza tocchi, si chiude con un tocco
 
     @Override public void onUserInteraction() { ultimoTocco = SystemClock.elapsedRealtime(); conta(); }
@@ -103,7 +106,7 @@ public class Principale extends Activity {
     private boolean puoVaso() { return novita.getVisibility() != View.VISIBLE && restaAcceso(); }
     private boolean restaAcceso() {
         if (pagina == IMPOSTAZIONI || getSystemService(android.view.accessibility.AccessibilityManager.class).isTouchExplorationEnabled()) return false;
-        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); return b != null && d.riposa(b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0, 100 * b.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) / Math.max(1, b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)));
+        return d.riposa(this);
     }
     private void vaso() {
         boolean si = riposo && puoVaso(); if (si) {
@@ -175,7 +178,12 @@ public class Principale extends Activity {
     }
     /** Il tocco che chiude una vista a schermo intero, anche se doppio, non deve finire su quello che c'e' sotto. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { mangia = SystemClock.elapsedRealtime() < ignora; if (riposo && popup.getVisibility() != View.VISIBLE) { sveglia(); mangia |= novita.getVisibility() != View.VISIBLE; } } if (mangia) { onUserInteraction(); return true; } return super.dispatchTouchEvent(e);
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { mangia = SystemClock.elapsedRealtime() < ignora; if (riposo && popup.getVisibility() != View.VISIBLE) { tocco(); mangia |= novita.getVisibility() != View.VISIBLE; } } if (mangia) { onUserInteraction(); return true; } return super.dispatchTouchEvent(e);
+    }
+    /** Il tocco sul vaso: se lo schermo si e' riacceso da solo il telefono puo' essere ancora bloccato. */
+    private void tocco() {
+        if (!bloccato()) { sveglia(); return; }
+        getSystemService(KeyguardManager.class).requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { sveglia(); } });
     }
     private boolean bloccato() { return getSystemService(KeyguardManager.class).isKeyguardLocked(); }
     private void vicino() {
@@ -200,7 +208,7 @@ public class Principale extends Activity {
         }
         vista(true);
     }
-    private void schermo() { setShowWhenLocked(d.schermo()); if (d.tieniAcceso() || restaAcceso()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }
+    private void schermo() { setShowWhenLocked(d.schermo() || d.salvaschermo() && d.notteSpenta()); if (d.tieniAcceso() || restaAcceso() && !d.spegneOra()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }
 
     // ---- Pagine
 
@@ -379,8 +387,10 @@ public class Principale extends Activity {
         c = scheda(t); c.addView(scritta("Questo telefono", 18, testo, true));
         Switch w = new Switch(this); w.setText("Schermo acceso durante la stampa"); w.setTextSize(16); w.setTextColor(testo); w.setMinHeight(48 * px); w.setChecked(d.schermo()); w.setOnCheckedChangeListener((v, x) -> { d.schermo(x); schermo(); }); c.addView(w, new LinearLayout.LayoutParams(-1, -2));
         c.addView(scritta("Si accende da solo quando parte una stampa. Dopo un minuto senza tocchi mostra in grande quanto manca. Fuori stampa abbassa la luce. Tieni il telefono in carica e lascia aperta questa app.", 14, tenue, false));
-        w = new Switch(this); w.setText("Salvaschermo quando non stampi"); w.setTextSize(16); w.setTextColor(testo); w.setMinHeight(48 * px); w.setChecked(d.salvaschermo()); w.setOnCheckedChangeListener((v, x) -> { d.salvaschermo(x); schermo(); }); c.addView(w, new LinearLayout.LayoutParams(-1, -2));
+        w = new Switch(this); w.setText("Salvaschermo quando non stampi"); w.setTextSize(16); w.setTextColor(testo); w.setMinHeight(48 * px); w.setChecked(d.salvaschermo()); Switch diNotte = new Switch(this); w.setOnCheckedChangeListener((v, x) -> { d.salvaschermo(x); diNotte.setEnabled(x); schermo(); }); c.addView(w, new LinearLayout.LayoutParams(-1, -2));
         c.addView(scritta("Un vaso che si stampa da solo, con l'ora. Parte dopo un minuto senza tocchi e tiene acceso lo schermo. Usa poca luce. Senza caricatore si ferma solo se la batteria scende al 10%.", 14, tenue, false));
+        diNotte.setText("Di notte spegni lo schermo"); diNotte.setTextSize(16); diNotte.setTextColor(testo); diNotte.setMinHeight(48 * px); diNotte.setChecked(d.notteSpenta()); diNotte.setEnabled(d.salvaschermo()); diNotte.setOnCheckedChangeListener((v, x) -> { d.notteSpenta(x); schermo(); Servizio.avvia(this, "controllo"); }); c.addView(diNotte, new LinearLayout.LayoutParams(-1, -2));
+        c.addView(scritta("Dalle 22 alle 7, al posto del vaso. Durante una stampa resta acceso. Alle 7 si riaccende da solo.", 14, tenue, false));
         vistaGrande = b = bottone("Mostra la vista grande", false); b.setOnClickListener(v -> { if (d.vistaStampa()) apriLontano(); else vai(CRUSCOTTO); }); contorno(b); c.addView(b); // solo durante la stampa
         batteria = bottone("Consenti di restare attiva in background", false); batteria.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())))); contorno(batteria); c.addView(batteria);
         aggiorna = bottone("Consenti gli aggiornamenti automatici", false); aggiorna.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())))); contorno(aggiorna); c.addView(aggiorna);

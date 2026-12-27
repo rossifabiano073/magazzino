@@ -22,7 +22,7 @@ public class Servizio extends Service {
     private volatile boolean stampa;
     private Dati d;
     private ConnectivityManager cm;
-    private PowerManager.WakeLock sveglia;
+    private PowerManager.WakeLock sveglia, veglia; private ScheduledFuture<?> alleSette; private boolean daRiaccendere;
     private final ExecutorService posta = Executors.newSingleThreadExecutor();
     private final ExecutorService previsioni = Executors.newSingleThreadExecutor(); // legge i grammi a inizio stampa senza fermare l'ascolto
     private String prevista = ""; private int tentativi; private long ultimaPrevisione; private volatile boolean leggo;
@@ -81,6 +81,7 @@ public class Servizio extends Service {
         super.onCreate();
         d = Dati.di(this); cm = getSystemService(ConnectivityManager.class);
         sveglia = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "magazzino:stampa"); sveglia.setReferenceCounted(false);
+        veglia = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "magazzino:notte"); veglia.setReferenceCounted(false);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(FISSO, "Collegamento alla stampante", NotificationManager.IMPORTANCE_LOW));
         nm.deleteNotificationChannel("stampe"); // fino alla 2.8
@@ -114,13 +115,13 @@ public class Servizio extends Service {
         if (i != null && "prova".equals(i.getAction())) { new Thread(this::provaTelegram, "prova-telegram").start(); return START_STICKY; }
         if (i != null && "abbina".equals(i.getAction())) { String c = i.getStringExtra("codice"); if (c != null) posta.execute(() -> abbina(c)); return START_STICKY; }
         if (i != null && "aggiorna".equals(i.getAction())) { d.aggiorno = true; cambiato(); posta.execute(() -> aggiorna(true)); return START_STICKY; }
-        sveglia.acquire(30000); sveglia(); consegna(true); avvisaDomande(); posta.execute(() -> aggiorna(false));
+        sveglia.acquire(30000); notte(); sveglia(); consegna(true); avvisaDomande(); posta.execute(() -> aggiorna(false));
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
         filoTelegram = null; svegliaTelegram(); cm.unregisterNetworkCallback(ascolto); unregisterReceiver(hotspotCambiato); Thread t = filo; filo = null; if (t != null) t.interrupt(); stacca();
-        comandi.shutdownNow(); posta.shutdownNow(); previsioni.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); super.onDestroy();
+        comandi.shutdownNow(); posta.shutdownNow(); previsioni.shutdownNow(); if (sveglia.isHeld()) sveglia.release(); if (veglia.isHeld()) veglia.release(); super.onDestroy();
     }
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -440,7 +441,17 @@ public class Servizio extends Service {
         if (SystemClock.elapsedRealtime() - d.ultimaAttiva >= 60000) illumina(); }
     @SuppressWarnings("deprecation") private void illumina() {
         PowerManager pm = getSystemService(PowerManager.class); if (!d.schermo() || pm.isInteractive()) return;
-        d.accesoDaSolo = true; pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "magazzino:schermo").acquire(10000);
+        d.accesoDaSolo = SystemClock.elapsedRealtime(); pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "magazzino:schermo").acquire(10000);
+    }
+    /** Di notte lo schermo si spegne ma il telefono resta al lavoro: una stampa che parte si deve vedere subito. Alle 7 lo riaccende. Richiamata ogni 15 minuti. */
+    @SuppressWarnings("deprecation") private synchronized void notte() {
+        if (d.spegneOra()) {
+            veglia.acquire(20 * 60000L); daRiaccendere = true;
+            if (alleSette == null || alleSette.isDone()) try { alleSette = comandi.schedule(this::notte, Quadro.allaMattina(java.time.ZonedDateTime.now()) + 1000, TimeUnit.MILLISECONDS); } catch (RejectedExecutionException ignored) { }
+            return;
+        }
+        if (daRiaccendere) { daRiaccendere = false; PowerManager pm = getSystemService(PowerManager.class); if (!pm.isInteractive() && d.riposa(this)) { d.mattina = SystemClock.elapsedRealtime(); pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "magazzino:schermo").acquire(10000); } }
+        if (veglia.isHeld()) veglia.release();
     }
     private void cambiato() { sendBroadcast(new Intent(CAMBIATO).setPackage(getPackageName())); }
     /** Aggiorna il cruscotto e avvisa una volta sola quando la stampante si puo' spegnere. */

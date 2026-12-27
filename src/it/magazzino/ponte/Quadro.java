@@ -23,6 +23,8 @@ final class Quadro {
     }
 
     /** Dalle 22 alle 7 lo schermo si abbassa e la pausa avvisa solo su Telegram. */
+    /** Quanto manca alle 7, l'ora in cui finisce la notte. Conta anche il cambio dell'ora. */
+    static long allaMattina(java.time.ZonedDateTime t) { java.time.ZonedDateTime m = t.toLocalDate().atTime(7, 0).atZone(t.getZone()); if (!m.isAfter(t)) m = t.toLocalDate().plusDays(1).atTime(7, 0).atZone(t.getZone()); return java.time.Duration.between(t, m).toMillis(); }
     static boolean notte(LocalTime t) { return t.getHour() >= 22 || t.getHour() < 7; }
 
     /** @param v ultimo stato ricevuto, @param quando l'ho ricevuto, @param causa del collegamento caduto, @param scarsa avviso sul filamento o null, @param daFare in pausa, @param pausaDa inizio della pausa, 0 se non l'ho vista cominciare */
